@@ -18,8 +18,11 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("source", help="YouTube-Link oder Pfad zu einer Videodatei")
     a.add_argument("--out", type=Path, default=Path("output"), help="Ausgabeordner (Standard: output)")
     a.add_argument("--max-seconds", type=float, default=None, help="Nur die ersten N Sekunden analysieren")
-    a.add_argument("--weights", default="yolo11m.pt", help="YOLO-Gewichte (Standard: yolo11m.pt)")
+    a.add_argument("--weights", default="football-player-detection.pt",
+                   help="Erkennungsmodell (Standard: Fußball-Modell, lädt sich automatisch)")
     a.add_argument("--device", default=None, help="z. B. 'cuda:0' oder 'cpu' (Standard: automatisch)")
+    a.add_argument("--debug", action="store_true",
+                   help="Kontrollvideo mit allen Markierungen + debug.zip zum Zurückschicken erzeugen")
     return p
 
 
@@ -38,6 +41,7 @@ def main(argv: list[str] | None = None) -> int:
             max_seconds=args.max_seconds,
             weights=args.weights,
             device=args.device,
+            debug=args.debug,
         )
     except KicksightError as e:
         print(f"Fehler: {e}", file=sys.stderr)

@@ -50,7 +50,7 @@ def test_end_to_end_umlaut_path(tmp_path, make_video):
     assert out.name == "Bayern – Dortmund Höhepunkte"
     info = probe(out / "analyse.mp4")
     assert info.frame_count == 40 and info.width % 2 == 0 and info.height % 2 == 0
-    data = json.loads((out / "tracks.json").read_text(encoding="utf-8"))
+    data = json.loads((out / "daten" / "tracks.json").read_text(encoding="utf-8"))
     assert len(data["frames"]) == 40
     last = {d["track_id"]: d["team"] for d in data["frames"][-1]["detections"] if d["cls"] == "player"}
     assert last[2] == 0 and last[1] == 1  # weiß = Team 0, rot = Team 1
@@ -60,7 +60,7 @@ def test_closeup_frames_untouched(tmp_path, make_video):
     v = make_video(tmp_path / "nah.mp4", [solid((128, 128, 128), 160, 120)] * 10)
     det = FakeDetector()
     out = _run(tmp_path, v, det)
-    data = json.loads((out / "tracks.json").read_text(encoding="utf-8"))
+    data = json.loads((out / "daten" / "tracks.json").read_text(encoding="utf-8"))
     assert all(not f["wide"] and f["detections"] == [] for f in data["frames"])
     assert det.calls == 0
 
@@ -68,7 +68,7 @@ def test_closeup_frames_untouched(tmp_path, make_video):
 def test_no_detections_still_outputs(tmp_path, make_video):
     v = make_video(tmp_path / "leer.mp4", [pitch_frame()] * 10)
     out = _run(tmp_path, v, FakeDetector(empty=True))
-    assert (out / "analyse.mp4").is_file() and (out / "tracks.json").is_file()
+    assert (out / "analyse.mp4").is_file() and (out / "daten" / "tracks.json").is_file()
 
 
 def test_cut_resets_detector(tmp_path, make_video):
@@ -92,7 +92,80 @@ def test_team_votes_reset_after_cut(tmp_path, make_video):
     det = SwapDetector()
     out = _run(tmp_path, make_video(tmp_path / "swap.mp4", frames), det,
                team_classifier=TeamClassifier(warmup_samples=10))
-    data = json.loads((out / "tracks.json").read_text(encoding="utf-8"))
+    data = json.loads((out / "daten" / "tracks.json").read_text(encoding="utf-8"))
     first_after = data["frames"][34]["detections"]
     teams = {d["track_id"]: d["team"] for d in first_after}
     assert teams[1] == 0 and teams[2] == 1  # ID 1 = weiß = Team 0, sofort richtig
+
+
+# --- Stufe 2 ---
+import cv2
+
+from kicksight.pitch import PITCH_VERTICES
+from kicksight.video import read_frames
+
+H_IMG = cv2.getPerspectiveTransform(
+    np.float32([[0, 0], [105, 0], [105, 68], [0, 68]]), np.float32([[0, 0], [160, 0], [160, 120], [0, 120]])
+)
+
+
+def kp_good(frame):
+    xy = cv2.perspectiveTransform(PITCH_VERTICES.reshape(-1, 1, 2).astype(np.float32), H_IMG).reshape(-1, 2)
+    return xy, np.full(32, 0.9)
+
+
+def kp_none(frame):
+    return np.zeros((32, 2)), np.zeros(32)
+
+
+def _load(out):
+    return json.loads((out / "daten" / "tracks.json").read_text(encoding="utf-8"))
+
+
+def test_main_video_has_no_overlays(tmp_path, make_video):
+    src = make_video(tmp_path / "v.mp4", [pitch_frame()] * 30)
+    out = _run(tmp_path, src, FakeDetector(), keypoint_fn=kp_good)
+    orig = [f for _, f in read_frames(src)][20].astype(int)
+    res = [f for _, f in read_frames(out / "analyse.mp4")][20].astype(int)
+    assert np.abs(orig - res).mean() < 3
+
+
+def test_pitch_positions_written(tmp_path, make_video):
+    out = _run(tmp_path, make_video(tmp_path / "v.mp4", [pitch_frame()] * 20), FakeDetector(), keypoint_fn=kp_good)
+    last = _load(out)["frames"][-1]
+    assert last["calibrated"] is True
+    for d in last["detections"]:
+        x, y = d["pitch"]
+        assert 0 <= x <= 105 and 0 <= y <= 68
+
+
+def test_no_calibration_ok(tmp_path, make_video):
+    out = _run(tmp_path, make_video(tmp_path / "v.mp4", [pitch_frame()] * 10), FakeDetector(), keypoint_fn=kp_none)
+    last = _load(out)["frames"][-1]
+    assert last["calibrated"] is False and all(d["pitch"] is None for d in last["detections"])
+    assert (out / "analyse.mp4").is_file()
+
+
+def test_50fps_every_second_frame(tmp_path, make_video):
+    det = FakeDetector()
+    out = _run(tmp_path, make_video(tmp_path / "v.mp4", [pitch_frame()] * 40, fps=50), det)
+    assert det.calls == 20
+    assert probe(out / "analyse.mp4").frame_count == 40
+
+
+def test_debug_flag(tmp_path, make_video):
+    out = _run(tmp_path, make_video(tmp_path / "v.mp4", [pitch_frame()] * 10), FakeDetector(),
+               keypoint_fn=kp_good, debug=True)
+    assert (out / "debug" / "analyse_debug.mp4").is_file() and (out / "debug.zip").is_file()
+
+
+class RefDetector(FakeDetector):
+    def detect(self, frame):
+        return super().detect(frame) + [Detection((60, 20, 80, 90), "player", 0.9, 9, role="referee")]
+
+
+def test_referee_not_in_teams(tmp_path, make_video):
+    out = _run(tmp_path, make_video(tmp_path / "v.mp4", [pitch_frame()] * 30), RefDetector(),
+               team_classifier=TeamClassifier(warmup_samples=10))
+    refs = [d for f in _load(out)["frames"] for d in f["detections"] if d.get("role") == "referee"]
+    assert refs and all(d["team"] == 2 for d in refs)

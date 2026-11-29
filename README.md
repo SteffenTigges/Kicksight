@@ -4,7 +4,7 @@ Automatische Videoanalyse von Fußball-Highlights. Du gibst einen YouTube-Link o
 Videodatei ein und bekommst ein Video zurück, in dem die Spieler in ihren Teamfarben eingekreist
 sind und der Ball markiert ist. Läuft komplett kostenlos auf deinem PC mit Nvidia-Grafikkarte.
 
-> **Stand: Stufe 1 (Fundament).** Taktikkarte, Abwehrketten, Pässe, „bessere Option“,
+> **Stand: Stufe 2 (Ruhe & Spielfeld).** Taktikkarte, Abwehrketten, Pässe, „bessere Option“,
 > Tor-Detektor, PDF-Bericht und QR-Code fürs Handy folgen in den nächsten Stufen
 > (siehe `docs/superpowers/specs/2026-11-29-kicksight-design.md`).
 
@@ -64,7 +64,18 @@ Eine eigene Videodatei geht genauso:
 kicksight analyse "C:\Users\Du\Videos\Spiel.mp4"
 ```
 
-Beim allerersten Start lädt das Programm das KI-Modell (`yolo11m.pt`, ca. 40 MB) automatisch herunter.
+Beim allerersten Start lädt das Programm die Fußball-KI-Modelle automatisch herunter (ca. 200 MB,
+gespeichert unter `C:\Users\<Name>\.kicksight\models`).
+
+### Kontrollmodus
+
+```powershell
+kicksight analyse "https://www.youtube.com/watch?v=..." --max-seconds 60 --debug
+```
+
+Erzeugt zusätzlich ein Kontrollvideo (`debug\analyse_debug.mp4`) mit allen erkannten Spielern,
+Teamfarben und einer Mini-Taktikkarte unten rechts, sowie eine **`debug.zip`**. Wenn etwas komisch
+aussieht: die `debug.zip` an Claude schicken.
 
 ## Ergebnis
 
@@ -72,8 +83,12 @@ Alles landet im Ordner `output\<Videoname>\`:
 
 | Datei | Inhalt |
 |---|---|
-| `analyse.mp4` | Das Video mit Ellipsen in Teamfarben (blau / rot, gelb = Schiri/Torwart/unklar) und Ball-Markierung |
-| `tracks.json` | Rohdaten pro Frame (für spätere Stufen) |
+| `analyse.mp4` | Das Video (Markierungen nur in Schlüsselszenen – kommen in Stufe 4) |
+| `daten\tracks.json` | Rohdaten pro Frame: Spieler, Teams, Positionen in Metern |
+| `debug\…`, `debug.zip` | nur mit `--debug` |
+
+Am Ende steht z. B. `Spielfeld erkannt in 78 % der Weitwinkel-Szenen.` – je höher, desto besser
+funktionieren später Abstände, Ketten und Formationen.
 
 `analyse.mp4` läuft auf jedem Handy und Tablet. Rüberschicken z. B. per Google Drive/OneDrive,
 USB-Kabel oder Telegram. Bei WhatsApp als **Dokument** senden, sonst leidet die Qualität.

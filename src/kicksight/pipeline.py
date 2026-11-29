@@ -1,4 +1,4 @@
-"""Gesamtablauf: Eingabe → Szenen → Erkennung → Teams → Overlays → Ausgabe."""
+"""Gesamtablauf: Eingabe → Szenen → Erkennung → Teams → Glättung → Spielfeld → Ausgabe."""
 from __future__ import annotations
 
 import json
@@ -6,12 +6,14 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from .detect import BallSmoother, Detector
-from .draw import draw_frame
+from .debug import DebugOutput
+from .detect import DEFAULT_WEIGHTS, BallSmoother, Detector
 from .errors import KicksightError
 from .ingest import fetch_video
-from .models import FrameResult
+from .models import TEAM_OTHER, FrameResult
+from .pitch import KeypointFn, PitchCalibrator, on_pitch, to_pitch
 from .shots import ShotTracker, is_wide_shot
+from .smooth import TrackSmoother
 from .teams import TeamClassifier, TrackTeamVoter, jersey_color
 from .video import VideoWriter, probe, read_frames
 
@@ -21,82 +23,150 @@ def _progress(i: int, total: int) -> None:
     print(f"Frame {i}/{total} ({pct} %)", file=sys.stderr, flush=True)
 
 
+def _load_keypoints(device: str | None) -> KeypointFn | None:
+    from .pitch import yolo_keypoints
+    from .weights import ensure_weights
+
+    try:
+        return yolo_keypoints(ensure_weights("football-pitch-detection.pt"), device)
+    except KicksightError:
+        print("Hinweis: Spielfeld-Modell nicht verfügbar, keine Meter-Angaben.", file=sys.stderr)
+        return None
+
+
 def run_analysis(
     source: str,
     out_dir: Path = Path("output"),
     max_seconds: float | None = None,
-    weights: str = "yolo11m.pt",
+    weights: str = DEFAULT_WEIGHTS,
     device: str | None = None,
     detector: Detector | None = None,
     cache_dir: Path = Path("cache"),
     team_classifier: TeamClassifier | None = None,
+    keypoint_fn: KeypointFn | None = None,
+    debug: bool = False,
+    analysis_fps: float = 25.0,
 ) -> Path:
     video = fetch_video(source, Path(cache_dir))
     info = probe(video)
     total = info.frame_count
     if max_seconds:
         total = min(total, int(round(max_seconds * info.fps)))
+    step = max(1, round(info.fps / analysis_fps))
 
     if detector is None:
-        print("Lade KI-Modell …", file=sys.stderr)
-        from .detect import YoloDetector
+        print("Lade KI-Modelle …", file=sys.stderr)
+        from .detect import load_detector
 
         try:
-            detector = YoloDetector(weights, device=device)
-        except Exception as e:  # z. B. Gewichte nicht ladbar, CUDA-Problem
+            detector = load_detector(weights, device)
+        except KicksightError:
+            raise
+        except Exception as e:  # z. B. CUDA-Problem
             raise KicksightError(f"KI-Modell konnte nicht geladen werden: {e}") from e
+        if keypoint_fn is None:
+            keypoint_fn = _load_keypoints(device)
 
     result_dir = Path(out_dir) / video.stem
-    result_dir.mkdir(parents=True, exist_ok=True)
+    (result_dir / "daten").mkdir(parents=True, exist_ok=True)
 
     shots = ShotTracker()
     ball_smoother = BallSmoother()
+    smoother = TrackSmoother()
+    calibrator = PitchCalibrator(keypoint_fn) if keypoint_fn else None
     teams = team_classifier or TeamClassifier()
     voter = TrackTeamVoter()
     frames: list[FrameResult] = []
+    dbg = DebugOutput(result_dir, info.fps, (info.width, info.height)) if debug else None
+    if dbg:
+        dbg.log(f"Quelle: {source}\nVideo: {asdict(info)}\nAnalyse jeden {step}. Frame")
 
+    players, ball, calibrated = [], None, False
+    wide_analysed = calibrated_count = 0
     with VideoWriter(result_dir / "analyse.mp4", info.fps, (info.width, info.height)) as writer:
         for i, frame in read_frames(video, max_seconds):
             if i % 100 == 0:
                 _progress(i, total)
+            writer.write(frame)  # Hauptvideo ohne Overlays (Markierungen kommen in Stufe 4)
             shot_id, cut = shots.update(frame)
             if cut:
                 detector.reset()
                 ball_smoother.reset()
                 voter.reset()
-            fr = FrameResult(i, i / info.fps, shot_id, is_wide_shot(frame))
-            if not fr.wide:
-                frames.append(fr)
-                writer.write(frame)
+                smoother.reset()
+                if calibrator:
+                    calibrator.reset()
+                players, ball, calibrated = [], None, False
+                if dbg:
+                    dbg.log(f"{i / info.fps:7.1f}s  Schnitt → Szene {shot_id}")
+
+            wide = is_wide_shot(frame)
+            if i % step != 0:
+                if dbg:
+                    dbg.add(FrameResult(i, i / info.fps, shot_id, wide), frame, players if wide else [],
+                            ball if wide else None, calibrated)
                 continue
 
+            ai = i // step  # Index in Analyse-Frames (für Glättung/Lücken)
+            fr = FrameResult(i, i / info.fps, shot_id, wide)
+            if not wide:
+                players, ball, calibrated = [], None, False
+                frames.append(fr)
+                if dbg:
+                    dbg.add(fr, frame, [], None, False)
+                continue
+
+            wide_analysed += 1
             dets = detector.detect(frame)
             players = [d for d in dets if d.cls == "player"]
-            colors = [jersey_color(frame, d.bbox) for d in players]
+            field_players = [d for d in players if d.role != "referee"]
+            colors = [jersey_color(frame, d.bbox) for d in field_players]
             if not teams.fitted:
-                for c in colors:
-                    if c is not None:
+                for d, c in zip(field_players, colors):
+                    if c is not None and d.role != "goalkeeper":
                         teams.add_sample(c)
                 if teams.ready:
                     teams.fit()
             if teams.fitted:
-                for d, c in zip(players, colors):
+                for d, c in zip(field_players, colors):
                     if c is None:
                         d.team = voter.current(d.track_id) if d.track_id is not None else None
                         continue
                     team = teams.predict(c)
                     d.team = voter.vote(d.track_id, team) if d.track_id is not None else team
+            for d in players:
+                if d.role == "referee":
+                    d.team = TEAM_OTHER
 
-            ball = ball_smoother.update(i, dets)
+            players = smoother.apply(ai, players)
+            ball = ball_smoother.update(ai, dets)
+
+            H = calibrator.update(ai, frame) if calibrator else None
+            calibrated = H is not None
+            if calibrated:
+                calibrated_count += 1
+                pts = [d.foot for d in players] + ([ball.center] if ball is not None else [])
+                if pts:
+                    for d, p in zip(players + ([ball] if ball is not None else []), to_pitch(H, pts)):
+                        d.pitch = (float(p[0]), float(p[1])) if on_pitch(p) else None
+
+            fr.calibrated = calibrated
             fr.detections = players + ([ball] if ball is not None else [])
             frames.append(fr)
-            writer.write(draw_frame(frame, players, ball))
+            if dbg:
+                dbg.add(fr, frame, players, ball, calibrated)
 
-    _progress(len(frames), len(frames))
-    data = {
-        "source": source,
-        "video": asdict(info),
-        "frames": [f.to_dict() for f in frames],
-    }
-    (result_dir / "tracks.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    _progress(total, total)
+    data = {"source": source, "video": asdict(info), "analysis_step": step,
+            "frames": [f.to_dict() for f in frames]}
+    (result_dir / "daten" / "tracks.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    pct = round(100 * calibrated_count / wide_analysed) if wide_analysed else 0
+    summary = f"Spielfeld erkannt in {pct} % der Weitwinkel-Szenen."
+    print(summary)
+    if dbg:
+        dbg.log(summary)
+        dbg.close()
+        print(f"Kontrollvideo: {result_dir / 'debug' / 'analyse_debug.mp4'}")
+        print(f"Zum Zurückschicken: {result_dir / 'debug.zip'}")
     return result_dir
