@@ -30,3 +30,16 @@ def test_ball_marker_above_box():
 def test_no_detections_identical():
     f = np.random.default_rng(0).integers(0, 255, (50, 50, 3), np.uint8)
     assert np.array_equal(draw_frame(f, [], None), f)
+
+
+def test_no_track_id_text():
+    f = np.zeros((200, 200, 3), np.uint8)
+    out = draw_frame(f, [Detection((50, 50, 80, 150), "player", 0.9, 7, 1)], None)
+    # Ellipse: Mitte y=150, Halbachse ~5 → darunter darf nichts stehen
+    assert out[158:180, 40:90].max() == 0
+
+
+def test_referee_yellow():
+    f = np.zeros((200, 200, 3), np.uint8)
+    out = draw_frame(f, [Detection((50, 50, 80, 150), "player", 0.9, 1, 0, role="referee")], None)
+    assert _near(out[140:165, 40:90], TEAM_COLORS[None])

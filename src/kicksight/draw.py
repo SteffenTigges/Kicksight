@@ -20,15 +20,9 @@ def _ellipse(img: np.ndarray, det: Detection) -> None:
     x1, _, x2, _ = det.bbox
     w = max(6.0, x2 - x1)
     cx, cy = det.foot
-    color = TEAM_COLORS.get(det.team, TEAM_COLORS[None])
+    color = TEAM_COLORS[None] if det.role == "referee" else TEAM_COLORS.get(det.team, TEAM_COLORS[None])
     axes = (int(0.6 * w), max(3, int(0.18 * w)))
     cv2.ellipse(img, (int(cx), int(cy)), axes, 0, -45, 235, color, 2, cv2.LINE_AA)
-    if det.track_id is not None:
-        label = str(det.track_id)
-        scale = 0.4
-        (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)
-        org = (int(cx - tw / 2), int(cy + axes[1] + th + 4))
-        cv2.putText(img, label, org, cv2.FONT_HERSHEY_SIMPLEX, scale, color, 1, cv2.LINE_AA)
 
 
 def _ball(img: np.ndarray, det: Detection) -> None:
