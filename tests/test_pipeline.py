@@ -169,3 +169,35 @@ def test_referee_not_in_teams(tmp_path, make_video):
                team_classifier=TeamClassifier(warmup_samples=10))
     refs = [d for f in _load(out)["frames"] for d in f["detections"] if d.get("role") == "referee"]
     assert refs and all(d["team"] == 2 for d in refs)
+
+
+class KeeperDetector(FakeDetector):
+    def detect(self, frame):
+        # Torwart in Grau ganz links, neben dem roten Spieler (x 20–50)
+        return super().detect(frame) + [Detection((0, 20, 15, 90), "player", 0.9, 5, role="goalkeeper")]
+
+
+def test_goalkeeper_gets_nearest_team(tmp_path, make_video):
+    out = _run(tmp_path, make_video(tmp_path / "v.mp4", [pitch_frame()] * 30), KeeperDetector(),
+               team_classifier=TeamClassifier(warmup_samples=10))
+    keeper = [d for d in _load(out)["frames"][-1]["detections"] if d.get("role") == "goalkeeper"][0]
+    assert keeper["team"] == 1  # rot = Team 1
+
+
+class CrashDetector(FakeDetector):
+    def detect(self, frame):
+        if self.calls >= 5:
+            raise RuntimeError("CUDA out of memory")
+        return super().detect(frame)
+
+
+def test_debug_zip_written_on_crash(tmp_path, make_video):
+    import pytest
+
+    with pytest.raises(RuntimeError):
+        _run(tmp_path, make_video(tmp_path / "v.mp4", [pitch_frame()] * 20), CrashDetector(), debug=True)
+    zp = tmp_path / "out" / "v" / "debug.zip"
+    import zipfile
+
+    log = zipfile.ZipFile(zp).read("debug/log.txt").decode("utf-8")
+    assert "ABBRUCH" in log and "CUDA" in log

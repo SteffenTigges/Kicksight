@@ -56,7 +56,7 @@ def test_collinear_rejected():
 def test_hold_last_valid():
     good, none = fake_kp(LEFT_HALF), fake_kp([])
     state = {"fn": good}
-    cal = PitchCalibrator(lambda f: state["fn"](f), hold_frames=25)
+    cal = PitchCalibrator(lambda f: state["fn"](f), hold_frames=25)  # Wert explizit (Standard ist 5)
     assert cal.update(0, FRAME) is not None
     state["fn"] = none
     assert all(cal.update(i, FRAME) is not None for i in range(1, 26))
@@ -66,3 +66,21 @@ def test_hold_last_valid():
     cal.reset()
     state["fn"] = none
     assert cal.update(28, FRAME) is None
+
+
+def test_four_points_implausible_rejected():
+    # 4 Punkte, aber zwei vertauscht (Links/Rechts-Verwechslung) → Unsinn, muss verworfen werden
+    def fn(frame):
+        xy = img(PITCH_VERTICES)
+        xy[[9, 12]] = xy[[12, 9]]
+        conf = np.zeros(32)
+        conf[[0, 5, 9, 12]] = 0.9
+        return xy, conf
+
+    assert PitchCalibrator(fn).update(0, FRAME) is None
+
+
+def test_four_points_plausible_accepted():
+    H = PitchCalibrator(fake_kp([9, 12, 13, 16])).update(0, FRAME)
+    assert H is not None
+    assert np.allclose(to_pitch(H, img([[30, 20]])), [[30, 20]], atol=0.2)

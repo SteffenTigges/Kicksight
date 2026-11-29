@@ -1,6 +1,7 @@
 """KI-Modelle beim ersten Start automatisch herunterladen."""
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from .errors import KicksightError
@@ -19,7 +20,7 @@ def models_dir() -> Path:
     return d
 
 
-def ensure_weights(name: str) -> Path:
+def ensure_weights(name: str, retries: int = 3, wait_s: float = 5.0) -> Path:
     if name not in MODEL_URLS:
         return Path(name)  # eigener Pfad oder Ultralytics-Standardmodell (lädt selbst)
     target = models_dir() / name
@@ -27,18 +28,23 @@ def ensure_weights(name: str) -> Path:
         return target
     part = target.with_name(target.name + ".part")
     print(f"Lade KI-Modell {name} herunter (einmalig) …")
-    try:
-        import gdown
+    import gdown
 
-        gdown.download(MODEL_URLS[name], str(part), quiet=False)
-    except Exception as e:
+    last_error = "Google Drive hat keine gültige Datei geliefert"
+    for attempt in range(1, retries + 1):
+        try:
+            gdown.download(MODEL_URLS[name], str(part), quiet=False)
+        except Exception as e:  # Kontingent erschöpft, offline …
+            last_error = str(e)
+        if part.is_file() and part.stat().st_size >= MIN_BYTES:
+            part.replace(target)
+            return target
         part.unlink(missing_ok=True)
-        raise KicksightError(f"Modell {name} konnte nicht geladen werden: {e}") from e
-    if not part.is_file() or part.stat().st_size < MIN_BYTES:
-        part.unlink(missing_ok=True)
-        raise KicksightError(
-            f"Modell {name} konnte nicht geladen werden (Google Drive hat keine gültige Datei geliefert). "
-            "Später nochmal versuchen."
-        )
-    part.replace(target)
-    return target
+        if attempt < retries:
+            print(f"Download-Versuch {attempt} fehlgeschlagen, neuer Versuch in {wait_s:.0f} s …")
+            time.sleep(wait_s)
+    raise KicksightError(
+        f"Modell {name} konnte nicht geladen werden ({last_error}). Google Drive begrenzt manchmal die "
+        f"Downloads – später nochmal versuchen, oder die Datei von Hand herunterladen ({MODEL_URLS[name]}) "
+        f"und unter {target} speichern."
+    )

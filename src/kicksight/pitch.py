@@ -77,7 +77,7 @@ class PitchCalibrator:
         min_conf: float = 0.5,
         min_points: int = 4,
         max_reproj_m: float = 1.5,
-        hold_frames: int = 25,
+        hold_frames: int = 5,
         min_area_m2: float = 20.0,
     ):
         self.keypoint_fn = keypoint_fn
@@ -113,7 +113,20 @@ class PitchCalibrator:
         hull = cv2.convexHull(dst[inl].astype(np.float32))
         if cv2.contourArea(hull) < self.min_area_m2:  # (fast) kollinear → nicht eindeutig
             return None
+        if inl.sum() == 4 and not self._plausible(H, frame.shape):
+            # 4 Punkte passen immer exakt → zusätzlich prüfen, ob das Bild sinnvoll aufs Feld fällt
+            return None
         return H
+
+    @staticmethod
+    def _plausible(H: np.ndarray, shape) -> bool:
+        h, w = shape[:2]
+        probe = to_pitch(H, [(w / 2, h * 0.95), (w / 2, h / 2), (w * 0.1, h * 0.9), (w * 0.9, h * 0.9)])
+        if not all(on_pitch(p, margin=15.0) for p in probe):
+            return False
+        # Bildbreite unten muss eine realistische Feldbreite abdecken (5–110 m)
+        span = float(np.linalg.norm(probe[2] - probe[3]))
+        return 5.0 <= span <= 110.0
 
     def update(self, frame_index: int, frame: np.ndarray) -> np.ndarray | None:
         H = self._estimate(frame)

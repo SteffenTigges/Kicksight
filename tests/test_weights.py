@@ -42,9 +42,27 @@ def test_ensure_downloads(mdir, monkeypatch):
 def test_ensure_too_small_raises(mdir, monkeypatch):
     _fake_gdown(monkeypatch, 10, [])
     with pytest.raises(KicksightError):
-        weights.ensure_weights("football-player-detection.pt")
+        weights.ensure_weights("football-player-detection.pt", wait_s=0)
     assert not list(mdir.iterdir())
 
 
 def test_unknown_name_passthrough():
     assert weights.ensure_weights("yolo11m.pt") == Path("yolo11m.pt")
+
+
+def test_retries_then_success(mdir, monkeypatch):
+    calls = []
+
+    def download(url, out, quiet=False):
+        calls.append(url)
+        Path(out).write_bytes(b"x" * (10 if len(calls) < 2 else 2_000_000))
+
+    monkeypatch.setitem(sys.modules, "gdown", types.SimpleNamespace(download=download))
+    assert weights.ensure_weights("football-pitch-detection.pt", wait_s=0).is_file()
+    assert len(calls) == 2
+
+
+def test_error_message_explains_manual_download(mdir, monkeypatch):
+    _fake_gdown(monkeypatch, 10, [])
+    with pytest.raises(KicksightError, match="von Hand"):
+        weights.ensure_weights("football-pitch-detection.pt", wait_s=0)

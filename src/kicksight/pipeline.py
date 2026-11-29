@@ -29,9 +29,28 @@ def _load_keypoints(device: str | None) -> KeypointFn | None:
 
     try:
         return yolo_keypoints(ensure_weights("football-pitch-detection.pt"), device)
-    except KicksightError:
-        print("Hinweis: Spielfeld-Modell nicht verfügbar, keine Meter-Angaben.", file=sys.stderr)
+    except KicksightError as e:
+        print(f"Hinweis: Spielfeld-Modell nicht verfügbar, keine Meter-Angaben.\n  {e}", file=sys.stderr)
         return None
+
+
+def _assign_goalkeepers(field_players, voter: TrackTeamVoter) -> None:
+    """Torwart trägt eigene Farben → Team = das Team, dessen Spieler im Bild näher stehen (x-Mittel)."""
+    import numpy as np
+
+    means = {}
+    for t in (0, 1):
+        xs = [d.foot[0] for d in field_players if d.role != "goalkeeper" and d.team == t]
+        if xs:
+            means[t] = float(np.mean(xs))
+    for d in field_players:
+        if d.role != "goalkeeper":
+            continue
+        if means:
+            team = min(means, key=lambda t: abs(means[t] - d.foot[0]))
+            d.team = voter.vote(d.track_id, team) if d.track_id is not None else team
+        else:
+            d.team = voter.current(d.track_id) if d.track_id is not None else None
 
 
 def run_analysis(
@@ -83,78 +102,91 @@ def run_analysis(
 
     players, ball, calibrated = [], None, False
     wide_analysed = calibrated_count = 0
-    with VideoWriter(result_dir / "analyse.mp4", info.fps, (info.width, info.height)) as writer:
-        for i, frame in read_frames(video, max_seconds):
-            if i % 100 == 0:
-                _progress(i, total)
-            writer.write(frame)  # Hauptvideo ohne Overlays (Markierungen kommen in Stufe 4)
-            shot_id, cut = shots.update(frame)
-            if cut:
-                detector.reset()
-                ball_smoother.reset()
-                voter.reset()
-                smoother.reset()
-                if calibrator:
-                    calibrator.reset()
-                players, ball, calibrated = [], None, False
-                if dbg:
-                    dbg.log(f"{i / info.fps:7.1f}s  Schnitt → Szene {shot_id}")
+    try:
+        with VideoWriter(result_dir / "analyse.mp4", info.fps, (info.width, info.height)) as writer:
+            for i, frame in read_frames(video, max_seconds):
+                if i % 100 == 0:
+                    _progress(i, total)
+                writer.write(frame)  # Hauptvideo ohne Overlays (Markierungen kommen in Stufe 4)
+                shot_id, cut = shots.update(frame)
+                if cut:
+                    detector.reset()
+                    ball_smoother.reset()
+                    voter.reset()
+                    smoother.reset()
+                    if calibrator:
+                        calibrator.reset()
+                    players, ball, calibrated = [], None, False
+                    if dbg:
+                        dbg.log(f"{i / info.fps:7.1f}s  Schnitt → Szene {shot_id}")
 
-            wide = is_wide_shot(frame)
-            if i % step != 0:
-                if dbg:
-                    dbg.add(FrameResult(i, i / info.fps, shot_id, wide), frame, players if wide else [],
-                            ball if wide else None, calibrated)
-                continue
+                wide = is_wide_shot(frame)
+                if i % step != 0:
+                    if dbg:
+                        dbg.add(FrameResult(i, i / info.fps, shot_id, wide), frame, players if wide else [],
+                                ball if wide else None, calibrated)
+                    continue
 
-            ai = i // step  # Index in Analyse-Frames (für Glättung/Lücken)
-            fr = FrameResult(i, i / info.fps, shot_id, wide)
-            if not wide:
-                players, ball, calibrated = [], None, False
+                ai = i // step  # Index in Analyse-Frames (für Glättung/Lücken)
+                fr = FrameResult(i, i / info.fps, shot_id, wide)
+                if not wide:
+                    players, ball, calibrated = [], None, False
+                    if calibrator:
+                        calibrator.reset()  # Zoom ohne Schnitt: alte Kalibrierung passt nicht mehr
+                    frames.append(fr)
+                    if dbg:
+                        dbg.add(fr, frame, [], None, False)
+                    continue
+
+                wide_analysed += 1
+                dets = detector.detect(frame)
+                players = [d for d in dets if d.cls == "player"]
+                field_players = [d for d in players if d.role != "referee"]
+                colors = [jersey_color(frame, d.bbox) for d in field_players]
+                if not teams.fitted:
+                    for d, c in zip(field_players, colors):
+                        if c is not None and d.role != "goalkeeper":
+                            teams.add_sample(c)
+                    if teams.ready:
+                        teams.fit()
+                if teams.fitted:
+                    for d, c in zip(field_players, colors):
+                        if c is None:
+                            d.team = voter.current(d.track_id) if d.track_id is not None else None
+                            continue
+                        team = teams.predict(c)
+                        d.team = voter.vote(d.track_id, team) if d.track_id is not None else team
+                _assign_goalkeepers(field_players, voter)
+                for d in players:
+                    if d.role == "referee":
+                        d.team = TEAM_OTHER
+
+                players = smoother.apply(ai, players)
+                ball = ball_smoother.update(ai, dets)
+
+                H = calibrator.update(ai, frame) if calibrator else None
+                calibrated = H is not None
+                if calibrated:
+                    calibrated_count += 1
+                    # Ball: Unterkante der Box (Bodenpunkt), nicht die Mitte
+                    pts = [d.foot for d in players] + ([(ball.center[0], ball.bbox[3])] if ball is not None else [])
+                    if pts:
+                        for d, p in zip(players + ([ball] if ball is not None else []), to_pitch(H, pts)):
+                            d.pitch = (float(p[0]), float(p[1])) if on_pitch(p) else None
+
+                fr.calibrated = calibrated
+                fr.detections = players + ([ball] if ball is not None else [])
                 frames.append(fr)
                 if dbg:
-                    dbg.add(fr, frame, [], None, False)
-                continue
+                    dbg.add(fr, frame, players, ball, calibrated)
 
-            wide_analysed += 1
-            dets = detector.detect(frame)
-            players = [d for d in dets if d.cls == "player"]
-            field_players = [d for d in players if d.role != "referee"]
-            colors = [jersey_color(frame, d.bbox) for d in field_players]
-            if not teams.fitted:
-                for d, c in zip(field_players, colors):
-                    if c is not None and d.role != "goalkeeper":
-                        teams.add_sample(c)
-                if teams.ready:
-                    teams.fit()
-            if teams.fitted:
-                for d, c in zip(field_players, colors):
-                    if c is None:
-                        d.team = voter.current(d.track_id) if d.track_id is not None else None
-                        continue
-                    team = teams.predict(c)
-                    d.team = voter.vote(d.track_id, team) if d.track_id is not None else team
-            for d in players:
-                if d.role == "referee":
-                    d.team = TEAM_OTHER
-
-            players = smoother.apply(ai, players)
-            ball = ball_smoother.update(ai, dets)
-
-            H = calibrator.update(ai, frame) if calibrator else None
-            calibrated = H is not None
-            if calibrated:
-                calibrated_count += 1
-                pts = [d.foot for d in players] + ([ball.center] if ball is not None else [])
-                if pts:
-                    for d, p in zip(players + ([ball] if ball is not None else []), to_pitch(H, pts)):
-                        d.pitch = (float(p[0]), float(p[1])) if on_pitch(p) else None
-
-            fr.calibrated = calibrated
-            fr.detections = players + ([ball] if ball is not None else [])
-            frames.append(fr)
-            if dbg:
-                dbg.add(fr, frame, players, ball, calibrated)
+    except BaseException as e:
+        # Debug-Ausgaben trotzdem abschließen – genau dieser Lauf soll zurückgeschickt werden
+        if dbg:
+            dbg.log(f"ABBRUCH bei Frame {len(frames)}: {e!r}")
+            dbg.close()
+            print(f"Zum Zurückschicken: {result_dir / 'debug.zip'}", file=sys.stderr)
+        raise
 
     _progress(total, total)
     data = {"source": source, "video": asdict(info), "analysis_step": step,

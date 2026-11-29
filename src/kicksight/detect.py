@@ -112,7 +112,8 @@ def load_detector(weights: str = DEFAULT_WEIGHTS, device: str | None = None) -> 
         if weights != DEFAULT_WEIGHTS:
             raise
         print(
-            f"Hinweis: Fußball-Modell nicht verfügbar, nutze allgemeines Modell ({FALLBACK_WEIGHTS}).",
+            f"Hinweis: Fußball-Modell nicht verfügbar, nutze allgemeines Modell ({FALLBACK_WEIGHTS}). "
+            "Ergebnis ist schlechter (kein Torwart/Schiri, Ball seltener erkannt).",
             file=sys.stderr,
         )
         return YoloDetector(FALLBACK_WEIGHTS, device=device)
