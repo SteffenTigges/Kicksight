@@ -76,3 +76,23 @@ def test_cut_resets_detector(tmp_path, make_video):
     det = FakeDetector()
     _run(tmp_path, make_video(tmp_path / "cut.mp4", frames), det)
     assert det.resets >= 2
+
+
+class SwapDetector(FakeDetector):
+    """Nach dem Schnitt vergibt der Tracker die IDs neu: ID 1 ist jetzt der weiße Spieler."""
+
+    def detect(self, frame):
+        self.calls += 1
+        a, b = (1, 2) if self.resets == 0 else (2, 1)
+        return [Detection(RED_BOX, "player", 0.9, a), Detection(WHITE_BOX, "player", 0.9, b)]
+
+
+def test_team_votes_reset_after_cut(tmp_path, make_video):
+    frames = [pitch_frame()] * 30 + [solid((0, 0, 200), 160, 120)] * 3 + [pitch_frame()] * 3
+    det = SwapDetector()
+    out = _run(tmp_path, make_video(tmp_path / "swap.mp4", frames), det,
+               team_classifier=TeamClassifier(warmup_samples=10))
+    data = json.loads((out / "tracks.json").read_text(encoding="utf-8"))
+    first_after = data["frames"][34]["detections"]
+    teams = {d["track_id"]: d["team"] for d in first_after}
+    assert teams[1] == 0 and teams[2] == 1  # ID 1 = weiß = Team 0, sofort richtig

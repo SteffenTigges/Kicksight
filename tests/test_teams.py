@@ -43,3 +43,12 @@ def test_voter_majority():
     for t in [0, 0, 1]:
         v.vote(5, t)
     assert v.vote(5, 0) == 0
+
+
+def test_voter_reset_and_current():
+    v = TrackTeamVoter()
+    v.vote(3, 1)
+    assert v.current(3) == 1
+    v.reset()
+    assert v.current(3) is None
+    assert v.vote(3, 0) == 0

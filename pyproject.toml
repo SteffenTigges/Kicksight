@@ -12,7 +12,7 @@ dependencies = [
     "numpy",
     "opencv-python",
     "scikit-learn",
-    "yt-dlp",
+    "yt-dlp[default]",
     "imageio-ffmpeg",
     "ultralytics>=8.3",
     "lap",

@@ -63,3 +63,12 @@ def test_download_error_message(tmp_path):
     FakeYDL.error = "Video unavailable"
     with pytest.raises(KicksightError, match="Download fehlgeschlagen"):
         ingest.fetch_video("https://youtu.be/abc", tmp_path / "cache")
+
+
+def test_partial_download_not_used_as_cache(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "T [abc].f137.mp4").write_bytes(b"x")
+    p = ingest.fetch_video("https://youtu.be/abc", cache)
+    assert p.name == "T [abc].mp4"
+    assert FakeYDL.calls == 1

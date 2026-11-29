@@ -13,8 +13,10 @@ sind und der Ball markiert ist. Läuft komplett kostenlos auf deinem PC mit Nvid
 1. **Python 3.12** installieren: <https://www.python.org/downloads/>. Beim Installieren
    unbedingt **„Add python.exe to PATH“** anhaken.
 2. **Git** installieren: <https://git-scm.com/download/win> (einfach immer „Weiter“).
-3. **Aktuellen Nvidia-Treiber** installieren (GeForce Experience oder nvidia.com).
-4. **PowerShell** öffnen (Windows-Taste → „PowerShell“) und Folgendes nacheinander eingeben:
+3. **Aktuellen Nvidia-Treiber** installieren (Nvidia App oder nvidia.com).
+4. **Deno** installieren (braucht der YouTube-Download): PowerShell öffnen und
+   `winget install DenoLand.Deno` eingeben. Danach PowerShell schließen und neu öffnen.
+5. **PowerShell** öffnen (Windows-Taste → „PowerShell“) und Folgendes nacheinander eingeben:
 
 ```powershell
 cd $HOME\Documents
@@ -82,8 +84,8 @@ kaum Spielfeld zu sehen ist.
 
 ## Probleme?
 
-- **„Download fehlgeschlagen“** → YouTube ändert oft etwas. Zuerst `pip install -U yt-dlp`.
-  Hilft das nicht, Deno installieren (`winget install DenoLand.Deno`), das yt-dlp für YouTube braucht.
+- **„Download fehlgeschlagen“** → YouTube ändert oft etwas. `pip install -U "yt-dlp[default]"`
+  ausführen und prüfen, ob Deno installiert ist (`deno --version`).
 - **Sehr langsam / `cuda` ist `False`** → PyTorch-Zeile aus der Einrichtung noch einmal ausführen
   und den Nvidia-Treiber aktualisieren.
 - **Zu wenig Grafikspeicher** → kleineres Modell: `--weights yolo11s.pt`.

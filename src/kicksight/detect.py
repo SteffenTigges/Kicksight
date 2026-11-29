@@ -27,40 +27,60 @@ def _np(x) -> np.ndarray:
 
 
 class YoloDetector:
-    """Ultralytics YOLO + ByteTrack. Standard: COCO-Modell (person, sports ball)."""
+    """Ultralytics YOLO. Spieler: ByteTrack (stabile IDs). Ball: eigene Erkennung ohne Tracker.
 
-    def __init__(self, weights: str = "yolo11m.pt", device: str | None = None, conf: float = 0.25):
+    Der Ball läuft bewusst nicht durch ByteTrack: ein kleiner, schneller Ball bekommt dort
+    selten einen bestätigten Track und würde fast immer verworfen.
+    """
+
+    def __init__(
+        self,
+        weights: str = "yolo11m.pt",
+        device: str | None = None,
+        conf: float = 0.25,
+        ball_conf: float = 0.1,
+        imgsz: int = 1280,
+    ):
         from ultralytics import YOLO  # erst hier importieren: Tests brauchen kein torch
 
         self.model = YOLO(weights)
         self.device = device
         self.conf = conf
+        self.ball_conf = ball_conf
+        self.imgsz = imgsz
         names = {int(k): str(v).lower() for k, v in dict(self.model.names).items()}
-        self.cls_map: dict[int, str] = {}
-        for idx, name in names.items():
-            if name in BALL_NAMES:
-                self.cls_map[idx] = "ball"
-            elif name in PLAYER_NAMES:
-                self.cls_map[idx] = "player"
-        self.classes = sorted(self.cls_map)
+        self.player_classes = sorted(i for i, n in names.items() if n in PLAYER_NAMES)
+        self.ball_classes = sorted(i for i, n in names.items() if n in BALL_NAMES)
 
-    def detect(self, frame: np.ndarray) -> list[Detection]:
-        kwargs = dict(persist=True, tracker="bytetrack.yaml", classes=self.classes, conf=self.conf, verbose=False)
+    def _common(self) -> dict:
+        kw = dict(imgsz=self.imgsz, verbose=False)
         if self.device:
-            kwargs["device"] = self.device
-        res = self.model.track(frame, **kwargs)[0]
+            kw["device"] = self.device
+        return kw
+
+    @staticmethod
+    def _boxes(res, kind: str, with_ids: bool) -> list[Detection]:
         boxes = res.boxes
         if boxes is None or len(_np(boxes.cls)) == 0:
             return []
-        xyxy, cls, conf = _np(boxes.xyxy), _np(boxes.cls), _np(boxes.conf)
-        ids = _np(boxes.id)
-        out = []
-        for i in range(len(cls)):
-            kind = self.cls_map.get(int(cls[i]))
-            if kind is None:
-                continue
-            tid = int(ids[i]) if ids is not None else None
-            out.append(Detection(tuple(float(v) for v in xyxy[i]), kind, float(conf[i]), tid))
+        xyxy, conf = _np(boxes.xyxy), _np(boxes.conf)
+        ids = _np(boxes.id) if with_ids else None
+        return [
+            Detection(tuple(float(v) for v in xyxy[i]), kind, float(conf[i]), int(ids[i]) if ids is not None else None)
+            for i in range(len(conf))
+        ]
+
+    def detect(self, frame: np.ndarray) -> list[Detection]:
+        out: list[Detection] = []
+        if self.player_classes:
+            res = self.model.track(
+                frame, persist=True, tracker="bytetrack.yaml", classes=self.player_classes,
+                conf=self.conf, **self._common(),
+            )[0]
+            out += self._boxes(res, "player", with_ids=True)
+        if self.ball_classes:
+            res = self.model.predict(frame, classes=self.ball_classes, conf=self.ball_conf, **self._common())[0]
+            out += self._boxes(res, "ball", with_ids=False)
         return out
 
     def reset(self) -> None:

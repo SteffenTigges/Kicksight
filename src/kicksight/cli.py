@@ -24,6 +24,12 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Windows-Konsole (cp1252) stürzt sonst bei Emojis in Videotiteln ab
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     args = _parser().parse_args(argv)
     try:
         result = run_analysis(

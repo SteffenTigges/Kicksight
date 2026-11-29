@@ -63,6 +63,7 @@ def run_analysis(
             if cut:
                 detector.reset()
                 ball_smoother.reset()
+                voter.reset()
             fr = FrameResult(i, i / info.fps, shot_id, is_wide_shot(frame))
             if not fr.wide:
                 frames.append(fr)
@@ -81,6 +82,7 @@ def run_analysis(
             if teams.fitted:
                 for d, c in zip(players, colors):
                     if c is None:
+                        d.team = voter.current(d.track_id) if d.track_id is not None else None
                         continue
                     team = teams.predict(c)
                     d.team = voter.vote(d.track_id, team) if d.track_id is not None else team

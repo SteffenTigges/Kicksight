@@ -36,12 +36,12 @@ def jersey_color(frame: np.ndarray, bbox: BBox) -> np.ndarray | None:
 
 
 class TeamClassifier:
-    def __init__(self, warmup_samples: int = 200, other_factor: float = 2.5):
+    def __init__(self, warmup_samples: int = 200, other_factor: float = 2.0):
         self.warmup_samples = warmup_samples
         self.other_factor = other_factor
         self._samples: list[np.ndarray] = []
         self.centers: np.ndarray | None = None
-        self._limit = 0.0
+        self._limits = np.zeros(2)
 
     @property
     def ready(self) -> bool:
@@ -60,21 +60,41 @@ class TeamClassifier:
         centers = km.cluster_centers_
         order = np.argsort(-centers[:, 0])  # Team 0 = helleres Trikot (stabile Reihenfolge)
         self.centers = centers[order]
-        d = np.min(np.linalg.norm(X[:, None, :] - self.centers[None], axis=2), axis=1)
-        # 90. Perzentil statt Median: Schatten und Licht streuen Trikotfarben stark
-        self._limit = self.other_factor * max(float(np.percentile(d, 90)), 6.0)
+        dist = np.linalg.norm(X[:, None, :] - self.centers[None], axis=2)
+        label, d = np.argmin(dist, axis=1), np.min(dist, axis=1)
+        # Pro Team eigener Grenzwert (90. Perzentil): Trikots streuen je nach Farbe unterschiedlich
+        self._limits = np.array([
+            self.other_factor * max(float(np.percentile(d[label == k], 90)) if np.any(label == k) else 6.0, 6.0)
+            for k in range(2)
+        ])
+        # Untergrenze: ein Viertel des Abstands zwischen den Teams, damit einzelne Schatten-Ausreißer
+        # nicht als „Sonstige“ zählen
+        self._limits = np.maximum(self._limits, 0.25 * float(np.linalg.norm(self.centers[0] - self.centers[1])))
 
     def predict(self, color: np.ndarray) -> int:
         d = np.linalg.norm(self.centers - np.asarray(color, float), axis=1)
         best = int(np.argmin(d))
-        return TEAM_OTHER if d[best] > self._limit else best
+        return TEAM_OTHER if d[best] > self._limits[best] else best
 
 
 class TrackTeamVoter:
     """Glättet die Teamzuordnung pro Track-ID (Mehrheit der letzten Stimmen)."""
 
     def __init__(self, window: int = 30):
-        self._votes: dict[int, deque] = defaultdict(lambda: deque(maxlen=window))
+        self.window = window
+        self.reset()
+
+    def reset(self) -> None:
+        """Nach einem Kameraschnitt: Track-IDs fangen neu an, alte Stimmen verwerfen."""
+        self._votes: dict[int, deque] = defaultdict(lambda: deque(maxlen=self.window))
+
+    def current(self, track_id: int) -> int | None:
+        """Bisheriges Mehrheitsteam, ohne neue Stimme (z. B. wenn Trikot verdeckt)."""
+        q = self._votes.get(track_id)
+        if not q:
+            return None
+        vals, counts = np.unique(np.array(q), return_counts=True)
+        return int(vals[np.argmax(counts)])
 
     def vote(self, track_id: int, team: int) -> int:
         q = self._votes[track_id]
