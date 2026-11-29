@@ -165,6 +165,12 @@ schönes Layout, dieselbe HTML-Datei ist die Handy-Version. (Meine Wahl; reportl
 
 Jede Stufe endet mit einem Lauf auf einem echten Video beim Nutzer und seiner Rückmeldung.
 
+**Umgeplant nach Test von Stufe 2 (Nutzer-Wunsch: schnell sichtbare Ergebnisse):** Als Nächstes kommt
+**Stufe 3a „Erste Schlüsselszenen“**: Ballbesitz, Spielrichtung, Ketten-Kennzahlen, Szenenauswahl und
+Telestration für die Typen „Kompakter Block“ und „Lücke zwischen/in Ketten“ als Einzelclips. Der Rest von
+Stufe 3 (Kommentar, Anzeigetafel, Phasen, Formation) und Stufe 4 (übrige Szenentypen, Freezes in
+`analyse.mp4`) folgt danach.
+
 ## Entscheidungen nach Builder-Check
 
 - **Planungsumfang (meine Entscheidung):** Detailplan immer nur für die nächste Stufe (jetzt Stufe 2).
