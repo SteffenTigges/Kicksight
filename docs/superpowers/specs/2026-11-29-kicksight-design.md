@@ -1,5 +1,7 @@
 # Kicksight – Design
 
+> **Abgelöst** durch `2026-11-29-spielanalyse-design.md` (Ziele, Features, Stufen). Technik-Teil gilt weiter.
+
 Automatische Videoanalyse von Fußball-Highlights. Läuft lokal auf einem Windows-PC
 mit Nvidia-Grafikkarte, kostet nichts, Ergebnis lässt sich aufs Handy/Tablet schicken.
 
