@@ -70,3 +70,17 @@ def test_find_claude_without_path(monkeypatch, tmp_path):
     exe.parent.mkdir(parents=True)
     exe.write_bytes(b"")
     assert analyst.find_claude() == str(exe)
+
+
+def test_prompt_contains_knowledge_and_order(tmp_path):
+    for n in (1, 2, 10):
+        (tmp_path / f"bild{n}.jpg").write_bytes(b"x")
+    prompt = analyst.build_prompt(tmp_path)
+    assert "Konsistenzregeln" in prompt and "Restverteidigung" in prompt
+    assert prompt.rstrip().endswith("bild1.jpg, bild2.jpg, bild10.jpg")
+
+
+def test_schema_reasoning_first():
+    req = analyst.SCHEMA["required"]
+    assert req[:3] == ["bilder", "ballbesitzwechsel", "selbstcheck"]
+    assert analyst.SCHEMA["properties"]["freeze_bild"]["maximum"] == 8

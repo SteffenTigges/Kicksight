@@ -12,6 +12,20 @@ FARBEN = ["team", "rot", "gelb", "weiss"]
 SCHEMA = {
     "type": "object",
     "properties": {
+        "bilder": {
+            "type": "array",
+            "description": "Schritt 1: pro Bild Ballbesitz und Geschehen festhalten, BEVOR bewertet wird",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "bild": {"type": "integer"},
+                    "ballbesitz": {"type": "string"},
+                    "geschehen": {"type": "string", "maxLength": 200},
+                },
+                "required": ["bild", "ballbesitz", "geschehen"],
+            },
+        },
+        "ballbesitzwechsel": {"type": "string"},
         "relevant": {"type": "boolean"},
         "wichtigkeit": {"type": "integer", "minimum": 1, "maximum": 5},
         "titel": {"type": "string"},
@@ -23,7 +37,7 @@ SCHEMA = {
             "Ballgewinn im Pressing", "Fernschuss", "Abpraller/zweiter Ball", "Einzelaktion/Dribbling",
             "kein Torabschluss", "unklar"]},
         "team_im_fokus": {"type": "string"},
-        "freeze_bild": {"type": "integer", "minimum": 1, "maximum": 5},
+        "freeze_bild": {"type": "integer", "minimum": 1, "maximum": 8},
         "bildtext": {"type": "string", "maxLength": 110},
         "entstehung": {"type": "string"},
         "kipp_moment": {"type": "string"},
@@ -47,8 +61,9 @@ SCHEMA = {
                 "required": ["typ"],
             },
         },
+        "selbstcheck": {"type": "string", "description": "Passen Titel, Texte und Markierungen zu Ballbesitz und Phase im freeze_bild?"},
     },
-    "required": ["relevant", "wichtigkeit", "titel", "phase", "tortyp", "team_im_fokus", "freeze_bild",
+    "required": ["bilder", "ballbesitzwechsel", "selbstcheck", "relevant", "wichtigkeit", "titel", "phase", "tortyp", "team_im_fokus", "freeze_bild",
                  "bildtext", "entstehung", "kipp_moment", "gut", "schlecht", "taktische_idee", "markierungen"],
 }
 
@@ -57,6 +72,7 @@ TV-Zusammenfassung (Highlights) für die Spielvorbereitung. Beide Teams werden n
 
 ## Material
 Lies zuerst `daten.json`, dann alle Bilder `bild1.jpg` … (in zeitlicher Reihenfolge, gleiche Kameraeinstellung).
+- Der Ball ist mit einem weißen Ring und einem „B“ markiert (falls erkannt).
 - Über jedem erkannten Spieler steht eine Nummer im Kreis (Kreisfarbe = Trikotfarbe des Teams, gelb = Schiedsrichter).
   Die Nummern sind interne Nummern für diese Szene, KEINE Rückennummern.
 - `daten.json` enthält pro Bild die Positionen in Metern: Spielfeld 105 × 68 m, x = 0 ist das Tor links aus Sicht
@@ -64,7 +80,10 @@ Lies zuerst `daten.json`, dann alle Bilder `bild1.jpg` … (in zeitlicher Reihen
   (automatisch geschätzt, kann falsch sein – im Zweifel gilt, was du im Bild siehst).
 - Nicht jeder Spieler wird erkannt; Spieler außerhalb des Bildes fehlen.
 
-## Vorgehen (Analysten-Checkliste)
+## Vorgehen (Analysten-Checkliste) – in dieser Reihenfolge
+0. Fülle ZUERST `bilder`: für jedes Bild, wer den Ball hat („Team Rot“, „Team Dunkel“, „unklar“) und in
+   einem Satz, was passiert. Notiere in `ballbesitzwechsel`, ob und wann der Ball das Team wechselt.
+   Alle weiteren Aussagen müssen dazu passen.
 1. Was zeigt die Szene? Prüfe zuerst, ob sie taktisch auswertbar ist. NICHT relevant (relevant = false):
    Jubel, Nahaufnahmen, Zuschauer, Wiederholung aus anderer Perspektive ohne neue Information, Anstoß nach Tor,
    Szenen, in denen zu wenig vom Spielgeschehen zu sehen ist.
@@ -99,6 +118,9 @@ nicht während eines Konters, Gegentors oder Gewühls im Strafraum.
   - `zone`: `spieler` [3+ Nummern], `farbe` – schattiert den Raum zwischen ihnen (z. B. Lücke rot).
   - `abstand`: `spieler` [2 Nummern] – Linie mit Abstand in Metern.
   - optional `beschriftung` (max. 30 Zeichen), z. B. „frei!“, „zu spät“.
+- `selbstcheck`: Prüfe am Ende ehrlich: Hat im `freeze_bild` wirklich das Team den Ball, das du
+  beschreibst? Passen Phase, Titel, Bildtext und Markierungen dazu (Konsistenzregeln im Taktik-Wissen)?
+  Wenn nicht: korrigiere die Felder, bevor du antwortest, und notiere hier, was du geprüft hast.
 Wenn `relevant` false ist: kurze Begründung in `entstehung`, `markierungen` leer.
 Antworte ausschließlich im vorgegebenen JSON-Format.
 """
@@ -130,9 +152,13 @@ def find_claude() -> str | None:
     return next((str(c) for c in candidates if c.is_file()), None)
 
 
+WISSEN = (Path(__file__).parent / "wissen" / "taktik.md").read_text(encoding="utf-8")
+
+
 def build_prompt(pkg_dir: Path) -> str:
-    images = sorted(p.name for p in Path(pkg_dir).glob("bild*.jpg"))
-    return PROMPT + f"\nVorhandene Bilder (in dieser Reihenfolge): {', '.join(images)}\n"
+    images = sorted((p.name for p in Path(pkg_dir).glob("bild*.jpg")), key=lambda n: int(n[4:-4]))
+    return (PROMPT + "\n\n" + WISSEN +
+            f"\n\nVorhandene Bilder (in dieser Reihenfolge): {', '.join(images)}\n")
 
 
 def _run(cmd: list[str], prompt: str, cwd: Path, timeout: int) -> tuple[int, str, str]:

@@ -43,6 +43,21 @@ def read_frame(video: Path, index: int, fps: float) -> np.ndarray | None:
     return next(iter(read_range(video, index / fps, index / fps + 1.5 / fps)), None)
 
 
+def draw_ball(img: np.ndarray, frame: dict) -> np.ndarray:
+    """Ball mit weißem Ring und „B“ markieren, damit Claude ihn sicher findet."""
+    ball = next((d for d in frame["detections"] if d["cls"] == "ball" and d.get("conf", 0) > 0), None)
+    if ball is None:
+        return img
+    out = img.copy()
+    x1, y1, x2, y2 = ball["bbox"]
+    cx, cy = int((x1 + x2) / 2), int((y1 + y2) / 2)
+    r = max(10, out.shape[0] // 70)
+    cv2.circle(out, (cx, cy), r, (255, 255, 255), 3, cv2.LINE_AA)
+    cv2.circle(out, (cx, cy), r + 3, (0, 0, 0), 1, cv2.LINE_AA)
+    size = max(12, out.shape[0] // 50)
+    return draw_text(out, "B", (cx + r + 2, cy - r - size), size, (0, 0, 0), bg=(255, 255, 255), pad=2)
+
+
 def draw_numbers(img: np.ndarray, frame: dict, numbers: dict[int, int], data: dict) -> np.ndarray:
     by_tid = {tid: n for n, tid in numbers.items()}
     out = img.copy()
@@ -81,7 +96,7 @@ def build_package(video: Path, data: dict, seq: Sequence, out_dir: Path) -> Path
         img = read_frame(video, idx, fps)
         if img is None:
             continue
-        img = draw_numbers(img, frame, numbers, data)
+        img = draw_numbers(draw_ball(img, frame), frame, numbers, data)
         scale = IMG_WIDTH / img.shape[1]
         img = cv2.resize(img, (IMG_WIDTH, int(round(img.shape[0] * scale))), interpolation=cv2.INTER_AREA)
         (out_dir / f"bild{k}.jpg").write_bytes(cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes())

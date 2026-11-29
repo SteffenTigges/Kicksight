@@ -23,7 +23,7 @@ def test_closeup_splits_and_short_ignored():
 
 def test_keyframes_in_window():
     s = find_sequences(data([fr(i) for i in range(0, 200)]))[0]
-    assert len(s.keyframes) == 5 and s.keyframes == sorted(s.keyframes)
+    assert len(s.keyframes) == 8 and s.keyframes == sorted(s.keyframes)
     assert s.keyframes[0] == 0 and s.keyframes[-1] == 199
 
 

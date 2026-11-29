@@ -30,7 +30,7 @@ def _goal_proximity(frame: dict) -> float:
     return max(0.0, 1.0 - dist / (PITCH_LENGTH / 2))
 
 
-def find_sequences(data: dict, min_s: float = 3.0, n_keyframes: int = 5) -> list[Sequence]:
+def find_sequences(data: dict, min_s: float = 3.0, n_keyframes: int = 8) -> list[Sequence]:
     fps = float(data["video"]["fps"])
     runs: list[list[dict]] = []
     cur: list[dict] = []
