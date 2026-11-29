@@ -17,22 +17,34 @@ def to_lab(bgr) -> np.ndarray:
 
 
 def jersey_color(frame: np.ndarray, bbox: BBox) -> np.ndarray | None:
-    """Median-Farbe (Lab) des Oberkörpers, Rasenpixel ausgeblendet."""
+    """Häufigste Farbe (Lab) im Brustbereich, Rasen ausgeblendet.
+
+    Häufigste statt Durchschnittsfarbe: Arme, Haut, Rückennummern und Trikotmuster
+    verfälschen sonst die Farbe (z. B. dunkles Trikot mit rot-weißem Brustmuster).
+    """
     x1, y1, x2, y2 = bbox
     w, h = x2 - x1, y2 - y1
     if w < 4 or h < 8:
         return None
     H, W = frame.shape[:2]
-    cx1, cx2 = int(max(0, x1 + 0.25 * w)), int(min(W, x1 + 0.75 * w))
-    cy1, cy2 = int(max(0, y1 + 0.15 * h)), int(min(H, y1 + 0.50 * h))
+    cx1, cx2 = int(max(0, x1 + 0.30 * w)), int(min(W, x1 + 0.70 * w))
+    cy1, cy2 = int(max(0, y1 + 0.18 * h)), int(min(H, y1 + 0.45 * h))
     crop = frame[cy1:cy2, cx1:cx2]
     if crop.size == 0:
         return None
     keep = grass_mask(crop) == 0
     if np.count_nonzero(keep) < 20:
         return None
-    lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB)[keep].astype(float)
-    return np.median(lab, axis=0)
+    lab = cv2.cvtColor(crop, cv2.COLOR_BGR2LAB)[keep].astype(np.float32)
+    if len(lab) < 40 or np.ptp(lab, axis=0).max() < 1:
+        return np.median(lab, axis=0).astype(float)
+    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 10, 1.0)
+    _, labels, centers = cv2.kmeans(lab, 2, None, criteria, 1, cv2.KMEANS_PP_CENTERS)
+    return centers[np.argmax(np.bincount(labels.ravel(), minlength=2))].astype(float)
+
+
+# Helligkeit (L) zählt weniger als der Farbton (a, b): Schatten/Flutlicht ändern vor allem L
+FEATURE_WEIGHTS = np.array([0.3, 1.0, 1.0])
 
 
 class TeamClassifier:
@@ -52,7 +64,7 @@ class TeamClassifier:
         return self.centers is not None
 
     def add_sample(self, color: np.ndarray) -> None:
-        self._samples.append(np.asarray(color, float))
+        self._samples.append(np.asarray(color, float) * FEATURE_WEIGHTS)
 
     def fit(self) -> None:
         X = np.array(self._samples)
@@ -71,10 +83,11 @@ class TeamClassifier:
         # nicht als „Sonstige“ zählen
         self._limits = np.maximum(self._limits, 0.25 * float(np.linalg.norm(self.centers[0] - self.centers[1])))
 
-    def predict(self, color: np.ndarray) -> int:
-        d = np.linalg.norm(self.centers - np.asarray(color, float), axis=1)
+    def predict(self, color: np.ndarray, allow_other: bool = True) -> int:
+        """0/1; 2 (Sonstige) nur wenn `allow_other` und die Farbe zu keinem Team passt."""
+        d = np.linalg.norm(self.centers - np.asarray(color, float) * FEATURE_WEIGHTS, axis=1)
         best = int(np.argmin(d))
-        return TEAM_OTHER if d[best] > self._limits[best] else best
+        return TEAM_OTHER if allow_other and d[best] > self._limits[best] else best
 
 
 class TrackTeamVoter:

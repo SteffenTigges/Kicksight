@@ -154,7 +154,8 @@ def run_analysis(
                         if c is None:
                             d.team = voter.current(d.track_id) if d.track_id is not None else None
                             continue
-                        team = teams.predict(c)
+                        # Fußball-Modell erkennt Schiri/Torwart selbst → Feldspieler sind immer Team 0 oder 1
+                        team = teams.predict(c, allow_other=d.role is None)
                         d.team = voter.vote(d.track_id, team) if d.track_id is not None else team
                 _assign_goalkeepers(field_players, voter)
                 for d in players:

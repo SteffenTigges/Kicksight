@@ -39,3 +39,14 @@ def test_ball_and_untracked_unchanged():
     b = Detection((1, 2, 3, 4), "ball", 0.5)
     q = p(50, tid=None)
     assert s.apply(0, [b, q]) == [b, q]
+
+
+def test_camera_pan_no_lag():
+    # Kamera schwenkt: alle Spieler wandern im Bild 12 px pro Frame, dazu etwas Zittern
+    s = TrackSmoother()
+    rng = np.random.default_rng(0)
+    for i in range(30):
+        dets = [p(100 * k + 12 * i + rng.normal(0, 2), tid=k) for k in range(1, 6)]
+        out = s.apply(i, dets)
+    for k, d in enumerate(out, start=1):
+        assert abs(d.bbox[0] - (100 * k + 12 * 29)) < 4
