@@ -6,6 +6,9 @@ import shutil
 from pathlib import Path
 
 
+PUBLISHED = (".mp4", ".jpg", ".pdf")  # Textdateien bleiben nur am PC
+
+
 def cloud_root() -> Path | None:
     for var in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
         p = os.environ.get(var)
@@ -16,7 +19,7 @@ def cloud_root() -> Path | None:
 
 
 def publish(result_dir: Path, root: Path | None = None) -> Path | None:
-    """Kopiert `szenen/` (Clips, Bilder, Texte) nach OneDrive\\Kicksight\\<Spiel>\\. Gibt Ziel zurück."""
+    """Kopiert Clips, Standbilder und den PDF-Bericht nach OneDrive\\Kicksight\\<Spiel>\\ (keine .txt)."""
     root = root or cloud_root()
     src = result_dir / "szenen"
     if root is None or not src.is_dir():
@@ -27,6 +30,6 @@ def publish(result_dir: Path, root: Path | None = None) -> Path | None:
         if old.is_file() and old.suffix.lower() in (".mp4", ".jpg", ".txt", ".pdf"):
             old.unlink()
     for f in src.iterdir():
-        if f.is_file():
+        if f.is_file() and f.suffix.lower() in PUBLISHED:
             shutil.copy2(f, dest / f.name)
     return dest

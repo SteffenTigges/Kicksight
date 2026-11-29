@@ -13,6 +13,7 @@ def test_publish_copies_scenes(tmp_path):
     (res / "szenen" / "uebersicht.txt").write_text("ü", encoding="utf-8")
     dest = sync.publish(res, root=tmp_path / "OneDrive")
     assert (dest / "01_konter.mp4").is_file() and dest.name == "Bayern – Köln"
+    assert not (dest / "uebersicht.txt").exists()
 
 
 def test_publish_without_cloud(tmp_path, monkeypatch):

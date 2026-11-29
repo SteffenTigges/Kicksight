@@ -139,7 +139,7 @@ die Analyse trotzdem durch – nur ohne (weitere) Szenen.
 
 ## Auf dem Handy ansehen (OneDrive)
 
-Ist OneDrive auf dem PC eingerichtet, kopiert Kicksight die Szenen automatisch nach
+Ist OneDrive auf dem PC eingerichtet, kopiert Kicksight die Clips, Standbilder und den PDF-Bericht (keine Textdateien) automatisch nach
 **`OneDrive\Kicksight\<Spiel>\`**. Auf dem Handy einfach die **OneDrive-App** öffnen (mit demselben
 Microsoft-Konto angemeldet) → Ordner **Kicksight**. Nichts muss verschickt werden.
 Abschalten: `--kein-onedrive`.
