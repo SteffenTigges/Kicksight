@@ -10,7 +10,7 @@ sind und der Ball markiert ist. Läuft komplett kostenlos auf deinem PC mit Nvid
 
 ## Einmalig einrichten (Windows)
 
-1. **Python 3.12** installieren: <https://www.python.org/downloads/>. Beim Installieren
+1. **Python 3.12 oder 3.13** installieren: <https://www.python.org/downloads/>. Beim Installieren
    unbedingt **„Add python.exe to PATH“** anhaken.
 2. **Git** installieren: <https://git-scm.com/download/win> (einfach immer „Weiter“).
 3. **Aktuellen Nvidia-Treiber** installieren (Nvidia App oder nvidia.com).
@@ -23,9 +23,9 @@ cd $HOME\Documents
 git clone https://github.com/SteffenTigges/Kicksight.git
 cd Kicksight
 git checkout ccr-9c5be334-xx8l8f
-py -3.12 -m venv .venv
+python -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
 pip install -e .
 ```
 
