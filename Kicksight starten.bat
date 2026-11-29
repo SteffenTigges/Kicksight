@@ -33,8 +33,11 @@ if "%LINK%"=="" (
 
 echo.
 set "LIMIT="
-set /p KURZ=" Nur kurzer Test mit den ersten 2 Minuten? (j/n): "
-if /i "%KURZ%"=="j" set "LIMIT=--max-seconds 120"
+set "KURZ="
+echo  Enter = ganzes Spiel analysieren (empfohlen)
+echo  T + Enter = nur kurzer Test mit den ersten 2 Minuten
+set /p KURZ=" Deine Wahl: "
+if /i "%KURZ%"=="t" set "LIMIT=--max-seconds 120"
 
 echo.
 echo  Analyse laeuft. Beim ganzen Video kann das 30-60 Minuten dauern ...

@@ -113,7 +113,7 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
     chosen = sorted([r for r in results if r[2].get("relevant")],
                     key=lambda r: (-r[2].get("wichtigkeit", 1), r[0].start_frame))[:MAX_SCENES]
     chosen.sort(key=lambda r: r[0].start_frame)
-    lines, paths = [], []
+    lines, paths, rendered = [], [], []
     for n, (seq, pkg, a) in enumerate(chosen, start=1):
         numbers = {int(k): v for k, v in json.loads((pkg / "nummern.json").read_text(encoding="utf-8")).items()}
         k = min(max(1, int(a.get("freeze_bild", 1))), len(seq.keyframes))
@@ -130,7 +130,14 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
             continue
         path.with_suffix(".txt").write_text(_scene_text(a, t), encoding="utf-8")
         paths.append(path)
+        rendered.append((path.with_suffix(".jpg"), a, t))
         lines.append(f"{n:02d}  {int(t // 60):02d}:{int(t % 60):02d}  {a['titel']}\n    {a.get('bildtext', '')}")
+    from .report import make_pdf
+
+    try:
+        make_pdf(rendered, out_dir / "00_analyse.pdf", video.stem, notes)
+    except Exception as e:  # Bericht ist Zugabe – Szenen bleiben auch ohne PDF
+        log(f"PDF-Bericht fehlgeschlagen: {e!r}")
     text = "\n\n".join(lines) if lines else "Keine aussagekräftigen Szenen gefunden."
     if notes:
         text += "\n\n" + "\n".join(notes)
@@ -326,8 +333,11 @@ def run_analysis(
 
         try:
             dest = publish(result_dir)
-            if dest:
-                print(f"Szenen liegen auch in OneDrive: {dest}  (auf dem Handy: OneDrive-App → Kicksight)")
+            msg = (f"Szenen liegen auch in OneDrive: {dest}  (auf dem Handy: OneDrive-App → Kicksight)" if dest
+                   else "OneDrive nicht gefunden – Szenen nur im output-Ordner.")
+            print(msg)
+            if dbg:
+                dbg.log(msg)
         except OSError as e:  # OneDrive sperrt Datei, offline, Platte voll …
             print(f"Hinweis: Kopieren nach OneDrive hat nicht geklappt ({e}). Szenen liegen im output-Ordner.",
                   file=sys.stderr)

@@ -282,6 +282,7 @@ def test_scenes_rendered(tmp_path, make_video, monkeypatch):
     assert any(n.endswith(".txt") and n != "uebersicht.txt" for n in names)
     assert "TEAM ROT – KOMPAKTER BLOCK" in (out / "szenen" / "uebersicht.txt").read_text(encoding="utf-8")
     assert (out / "daten" / "analysen.json").is_file()
+    assert (out / "szenen" / "00_analyse.pdf").read_bytes().startswith(b"%PDF")
 
 
 def test_irrelevant_scenes_skipped(tmp_path, make_video, monkeypatch):
