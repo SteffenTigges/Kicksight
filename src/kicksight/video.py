@@ -100,3 +100,22 @@ class VideoWriter:
 
     def __exit__(self, *exc) -> None:
         self.close()
+
+
+def read_range(path: Path, start_s: float, end_s: float) -> Iterator[np.ndarray]:
+    """Frames von `start_s` bis `end_s` (Sekunden) – springt direkt hin, statt alles zu lesen."""
+    start_s = max(0.0, start_s)
+    dur = max(0.0, end_s - start_s)
+    if dur <= 0:
+        return
+    path = Path(path)
+    gen = imageio_ffmpeg.read_frames(
+        str(path), pix_fmt="bgr24", input_params=["-ss", f"{start_s:.3f}"], output_params=["-t", f"{dur:.3f}"]
+    )
+    meta = next(gen)
+    w, h = meta["size"]
+    try:
+        for buf in gen:
+            yield np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+    finally:
+        gen.close()

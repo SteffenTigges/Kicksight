@@ -15,3 +15,11 @@ def test_real_navy_from_sportschau():
     # gemessene Teamzentren aus dem ersten echten Lauf (FCB rot, KOE dunkelblau)
     assert color_name((110, 165, 154)) == "rot"
     assert color_name((117, 133, 134)) == "dunkel"
+
+
+def test_display_bgr_bright_and_hue_kept():
+    from kicksight.colors import display_bgr
+
+    b, g, r = display_bgr((110, 165, 154))  # Bayern-Rot
+    assert r > 180 and r > g + 60 and r > b + 60
+    assert max(display_bgr((117, 133, 134))) >= 200  # dunkles Trikot → hell genug

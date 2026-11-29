@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import math
+
+import cv2
+import numpy as np
 from typing import Sequence
 
 
@@ -24,3 +27,14 @@ def color_name(lab: Sequence[float]) -> str:
         if hue < limit:
             return name
     return "rot"
+
+
+def display_bgr(lab: Sequence[float]) -> tuple[int, int, int]:
+    """Trikotfarbe als gut sichtbare Zeichenfarbe (dunkle Farben aufgehellt)."""
+    px = np.uint8([[np.clip(np.asarray(lab, float), 0, 255)]])
+    hsv = cv2.cvtColor(cv2.cvtColor(px, cv2.COLOR_LAB2BGR), cv2.COLOR_BGR2HSV)[0, 0].astype(int)
+    hsv[2] = max(hsv[2], 210)
+    if hsv[1] > 40:
+        hsv[1] = max(hsv[1], 170)
+    bgr = cv2.cvtColor(np.uint8([[hsv]]), cv2.COLOR_HSV2BGR)[0, 0]
+    return int(bgr[0]), int(bgr[1]), int(bgr[2])
