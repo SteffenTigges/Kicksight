@@ -69,3 +69,41 @@ def test_yolo_adapter_maps_classes(monkeypatch):
     assert d.model.kwargs["imgsz"] == 1280
     assert d.model.predict_kwargs["classes"] == [32] and d.model.predict_kwargs["conf"] == 0.1
     d.reset()  # darf ohne Predictor nicht abstürzen
+
+
+class _FootballYOLO(_FakeYOLO):
+    def __init__(self, weights):
+        super().__init__(weights)
+        self.names = {0: "ball", 1: "goalkeeper", 2: "player", 3: "referee"}
+        self.weights = weights
+
+    def track(self, frame, **kwargs):
+        self.kwargs = kwargs
+        return [_Res(_Boxes([[0, 0, 10, 20], [20, 0, 30, 20], [40, 0, 50, 20]], [1, 2, 3], [0.9] * 3, [1, 2, 3]))]
+
+    def predict(self, frame, **kwargs):
+        self.predict_kwargs = kwargs
+        return [_Res(_Boxes([], [], [], None))]
+
+
+def test_roles_mapping(monkeypatch):
+    monkeypatch.setitem(sys.modules, "ultralytics", types.SimpleNamespace(YOLO=_FootballYOLO))
+    d = YoloDetector("football-player-detection.pt")
+    dets = d.detect(np.zeros((20, 20, 3), np.uint8))
+    assert [x.role for x in dets] == ["goalkeeper", "player", "referee"]
+    assert all(x.cls == "player" for x in dets)
+    assert d.model.kwargs["classes"] == [1, 2, 3] and d.model.predict_kwargs["classes"] == [0]
+
+
+def test_load_detector_fallback(monkeypatch, capsys):
+    from kicksight import detect, weights
+    from kicksight.errors import KicksightError
+
+    def boom(name):
+        raise KicksightError("kaputt")
+
+    monkeypatch.setattr(weights, "ensure_weights", boom)
+    monkeypatch.setitem(sys.modules, "ultralytics", types.SimpleNamespace(YOLO=_FootballYOLO))
+    d = detect.load_detector()
+    assert d.model.weights == "yolo11m.pt"
+    assert "Fußball-Modell nicht verfügbar" in capsys.readouterr().err

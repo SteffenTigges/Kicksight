@@ -8,6 +8,6 @@ def test_foot_point():
 def test_frame_to_dict_roundtrip_keys():
     fr = FrameResult(0, 0.0, 0, True, [Detection((1, 2, 3, 4), "ball", 0.5, 7, None)])
     d = fr.to_dict()
-    assert set(d) == {"index", "time_s", "shot_id", "wide", "detections"}
-    assert set(d["detections"][0]) == {"bbox", "cls", "conf", "track_id", "team"}
+    assert set(d) == {"index", "time_s", "shot_id", "wide", "detections", "calibrated"}
+    assert set(d["detections"][0]) == {"bbox", "cls", "conf", "track_id", "team", "role", "pitch"}
     assert d["detections"][0]["track_id"] == 7

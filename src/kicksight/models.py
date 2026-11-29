@@ -15,6 +15,8 @@ class Detection:
     conf: float
     track_id: int | None = None
     team: int | None = None
+    role: Literal["player", "goalkeeper", "referee"] | None = None
+    pitch: tuple[float, float] | None = None  # Position in Metern auf 105×68 m
 
     @property
     def foot(self) -> tuple[float, float]:
@@ -34,11 +36,14 @@ class FrameResult:
     shot_id: int
     wide: bool
     detections: list[Detection] = field(default_factory=list)
+    calibrated: bool = False
 
     def to_dict(self) -> dict:
         d = asdict(self)
         for det in d["detections"]:
             det["bbox"] = [round(float(v), 1) for v in det["bbox"]]
             det["conf"] = round(float(det["conf"]), 3)
+            if det["pitch"] is not None:
+                det["pitch"] = [round(float(v), 2) for v in det["pitch"]]
         d["time_s"] = round(self.time_s, 3)
         return d

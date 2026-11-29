@@ -7,8 +7,14 @@ import numpy as np
 
 from .models import Detection
 
-COCO_PERSON, COCO_BALL = 0, 32
-PLAYER_NAMES = {"person", "player", "goalkeeper", "referee"}
+import sys
+
+from .errors import KicksightError
+
+DEFAULT_WEIGHTS = "football-player-detection.pt"
+FALLBACK_WEIGHTS = "yolo11m.pt"
+# Klassenname → Rolle (alle drei sind cls "player")
+ROLE_BY_NAME = {"person": "player", "player": "player", "goalkeeper": "goalkeeper", "referee": "referee"}
 BALL_NAMES = {"sports ball", "ball"}
 
 
@@ -35,7 +41,7 @@ class YoloDetector:
 
     def __init__(
         self,
-        weights: str = "yolo11m.pt",
+        weights: str = DEFAULT_WEIGHTS,
         device: str | None = None,
         conf: float = 0.25,
         ball_conf: float = 0.1,
@@ -49,7 +55,8 @@ class YoloDetector:
         self.ball_conf = ball_conf
         self.imgsz = imgsz
         names = {int(k): str(v).lower() for k, v in dict(self.model.names).items()}
-        self.player_classes = sorted(i for i, n in names.items() if n in PLAYER_NAMES)
+        self.roles = {i: ROLE_BY_NAME[n] for i, n in names.items() if n in ROLE_BY_NAME}
+        self.player_classes = sorted(self.roles)
         self.ball_classes = sorted(i for i, n in names.items() if n in BALL_NAMES)
 
     def _common(self) -> dict:
@@ -58,15 +65,18 @@ class YoloDetector:
             kw["device"] = self.device
         return kw
 
-    @staticmethod
-    def _boxes(res, kind: str, with_ids: bool) -> list[Detection]:
+    def _boxes(self, res, kind: str, with_ids: bool) -> list[Detection]:
         boxes = res.boxes
         if boxes is None or len(_np(boxes.cls)) == 0:
             return []
-        xyxy, conf = _np(boxes.xyxy), _np(boxes.conf)
+        xyxy, conf, cls = _np(boxes.xyxy), _np(boxes.conf), _np(boxes.cls)
         ids = _np(boxes.id) if with_ids else None
         return [
-            Detection(tuple(float(v) for v in xyxy[i]), kind, float(conf[i]), int(ids[i]) if ids is not None else None)
+            Detection(
+                tuple(float(v) for v in xyxy[i]), kind, float(conf[i]),
+                int(ids[i]) if ids is not None else None,
+                role=self.roles.get(int(cls[i])) if kind == "player" else None,
+            )
             for i in range(len(conf))
         ]
 
@@ -90,6 +100,23 @@ class YoloDetector:
                 tracker.reset()
             except Exception:
                 pass
+
+
+def load_detector(weights: str = DEFAULT_WEIGHTS, device: str | None = None) -> "YoloDetector":
+    """Lädt das Fußball-Modell (Download beim ersten Mal); fällt notfalls auf das allgemeine Modell zurück."""
+    from .weights import ensure_weights
+
+    try:
+        path = ensure_weights(weights)
+    except KicksightError:
+        if weights != DEFAULT_WEIGHTS:
+            raise
+        print(
+            f"Hinweis: Fußball-Modell nicht verfügbar, nutze allgemeines Modell ({FALLBACK_WEIGHTS}).",
+            file=sys.stderr,
+        )
+        return YoloDetector(FALLBACK_WEIGHTS, device=device)
+    return YoloDetector(str(path), device=device)
 
 
 class BallSmoother:

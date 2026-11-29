@@ -16,6 +16,7 @@ dependencies = [
     "imageio-ffmpeg",
     "ultralytics>=8.3",
     "lap",
+    "gdown",
 ]
 
 [project.optional-dependencies]
