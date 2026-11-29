@@ -1,0 +1,163 @@
+"""Claudes Zeichenbefehle exakt ins Freeze-Bild umsetzen (Positionen aus den Tracking-Daten)."""
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+from .package import team_color
+from .pitch import to_pitch
+from .text import draw_text, text_size
+
+COLORS = {"rot": (40, 40, 235), "gelb": (0, 220, 255), "weiss": (255, 255, 255)}
+WHITE, BLACK = (255, 255, 255), (0, 0, 0)
+LAUFWEG_S = 2.0
+
+
+def _color(name: str | None, det: dict | None, data: dict) -> tuple[int, int, int]:
+    if name in COLORS:
+        return COLORS[name]
+    return team_color(data, det.get("team")) if det else WHITE
+
+
+def _foot(det: dict) -> tuple[int, int]:
+    x1, _, x2, y2 = det["bbox"]
+    return int((x1 + x2) / 2), int(y2)
+
+
+def _dashed(img, pts, color, thick, dash=18, gap=12):
+    pts = [np.array(p, float) for p in pts]
+    carry = 0.0
+    for a, b in zip(pts, pts[1:]):
+        seg = b - a
+        length = float(np.hypot(*seg))
+        if length < 1:
+            continue
+        d = carry
+        while d < length:
+            e = min(d + dash, length)
+            cv2.line(img, tuple((a + seg * d / length).astype(int)), tuple((a + seg * e / length).astype(int)),
+                     color, thick, cv2.LINE_AA)
+            d = e + gap
+        carry = d - length
+
+
+def _arrow_head(img, tip, prev, color, size):
+    v = np.array(tip, float) - np.array(prev, float)
+    n = float(np.hypot(*v))
+    if n < 1:
+        return
+    v /= n
+    left = np.array(tip) - v * size + np.array([-v[1], v[0]]) * size * 0.6
+    right = np.array(tip) - v * size - np.array([-v[1], v[0]]) * size * 0.6
+    cv2.fillPoly(img, [np.array([tip, left, right], np.int32)], color, cv2.LINE_AA)
+
+
+def _label(img, text, center, size, color=WHITE, bg=BLACK):
+    if not text:
+        return img
+    w, h = text_size(text, size)
+    x = int(min(max(4, center[0] - w / 2), img.shape[1] - w - 8))
+    y = int(min(max(4, center[1] - h / 2), img.shape[0] - h - 8))
+    return draw_text(img, text, (x, y), size, color, bg=bg)
+
+
+def _trail(track_id: int, freeze_idx: int, data: dict, Hinv: np.ndarray) -> list[tuple[int, int]]:
+    fps = float(data["video"]["fps"])
+    pts = []
+    for f in data["frames"]:
+        if freeze_idx - LAUFWEG_S * fps <= f["index"] <= freeze_idx:
+            for d in f["detections"]:
+                if d.get("track_id") == track_id and d["cls"] == "player" and d.get("pitch"):
+                    pts.append(d["pitch"])
+    if len(pts) < 3:
+        return []
+    return [tuple(p) for p in to_pitch(Hinv, pts).astype(int)]
+
+
+def render_analysis(img: np.ndarray, frame: dict, analysis: dict, numbers: dict[int, int], data: dict) -> np.ndarray:
+    out = img.copy()
+    h, w = out.shape[:2]
+    by_tid = {d.get("track_id"): d for d in frame["detections"] if d["cls"] == "player"}
+    det_of = {n: by_tid[t] for n, t in numbers.items() if t in by_tid}
+    H = np.array(frame["homography"], float) if frame.get("homography") else None
+    Hinv = np.linalg.inv(H) if H is not None else None
+    thick = max(3, h // 270)
+    size = max(16, h // 42)
+    labels: list[tuple[str, tuple[float, float], tuple[int, int, int]]] = []
+
+    for m in analysis.get("markierungen", []):
+        typ = m.get("typ")
+        ids = [n for n in m.get("spieler", []) if n in det_of]
+        text = m.get("beschriftung", "")
+        if typ == "kreis":
+            for n in ids:
+                d = det_of[n]
+                c = _color(m.get("farbe"), d, data)
+                x1, _, x2, _ = d["bbox"]
+                bw = max(14.0, x2 - x1)
+                cv2.ellipse(out, _foot(d), (int(0.75 * bw), max(6, int(0.25 * bw))), 0, 0, 360, c, thick, cv2.LINE_AA)
+                if text:
+                    labels.append((text, (_foot(d)[0], d["bbox"][1] - size * 1.2), c))
+        elif typ == "pfeil" and m.get("von") in det_of and m.get("nach") in det_of:
+            a, b = _foot(det_of[m["von"]]), _foot(det_of[m["nach"]])
+            c = _color(m.get("farbe"), det_of[m["von"]], data) if m.get("farbe") else (WHITE if m.get("art") == "pass" else COLORS["gelb"])
+            v = np.array(b, float) - np.array(a, float)
+            end = tuple((np.array(b) - v / max(1.0, np.hypot(*v)) * size).astype(int))
+            if m.get("art") == "lauf":
+                _dashed(out, [a, end], c, thick)
+            else:
+                cv2.line(out, a, end, c, thick, cv2.LINE_AA)
+            _arrow_head(out, end, a, c, size)
+            labels.append((text, ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - size), c))
+        elif typ == "laufweg" and ids and Hinv is not None:
+            d = det_of[ids[0]]
+            pts = _trail(d["track_id"], frame["index"], data, Hinv)
+            if pts:
+                c = _color(m.get("farbe") or "gelb", d, data)
+                _dashed(out, pts, c, thick)
+                _arrow_head(out, pts[-1], pts[max(0, len(pts) - 4)], c, size)
+                if text:
+                    labels.append((text, (pts[len(pts) // 2][0], pts[len(pts) // 2][1] - size), c))
+        elif typ == "kette" and len(ids) >= 2:
+            key = (lambda n: det_of[n]["pitch"][1]) if all(det_of[n].get("pitch") for n in ids) else (lambda n: _foot(det_of[n])[0])
+            pts = [_foot(det_of[n]) for n in sorted(ids, key=key)]
+            c = _color(m.get("farbe") or "weiss", det_of[ids[0]], data)
+            cv2.polylines(out, [np.array(pts, np.int32).reshape(-1, 1, 2)], False, c, thick, cv2.LINE_AA)
+            for p in pts:
+                cv2.circle(out, p, thick + 2, c, -1, cv2.LINE_AA)
+            mid = pts[len(pts) // 2]
+            labels.append((text, (mid[0], mid[1] + size * 1.4), c))
+        elif typ == "zone" and len(ids) >= 3:
+            pts = np.array([_foot(det_of[n]) for n in ids], np.int32)
+            hull = cv2.convexHull(pts)
+            c = _color(m.get("farbe") or "rot", det_of[ids[0]], data)
+            layer = out.copy()
+            cv2.fillPoly(layer, [hull], c, cv2.LINE_AA)
+            out = cv2.addWeighted(layer, 0.35, out, 0.65, 0)
+            cv2.polylines(out, [hull], True, c, max(2, thick - 1), cv2.LINE_AA)
+            cx, cy = pts.mean(axis=0)
+            labels.append((text, (cx, cy), c))
+        elif typ == "abstand" and len(ids) == 2:
+            da, db = det_of[ids[0]], det_of[ids[1]]
+            if da.get("pitch") and db.get("pitch"):
+                a, b = _foot(da), _foot(db)
+                c = _color(m.get("farbe") or "weiss", da, data)
+                cv2.line(out, a, b, c, max(2, thick - 1), cv2.LINE_AA)
+                for p in (a, b):
+                    cv2.circle(out, p, thick + 1, c, -1, cv2.LINE_AA)
+                dist = float(np.hypot(da["pitch"][0] - db["pitch"][0], da["pitch"][1] - db["pitch"][1]))
+                lab = f"{dist:.0f} m" + (f" – {text}" if text else "")
+                labels.append((lab, ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), c))
+
+    for text, pos, c in labels:  # Beschriftungen zuletzt, damit nichts darüber gezeichnet wird
+        out = _label(out, text, pos, size, color=BLACK if sum(c) > 500 else WHITE, bg=c)
+
+    hsize = max(20, h // 24)
+    if analysis.get("titel"):
+        out = draw_text(out, analysis["titel"], (hsize, hsize), hsize, WHITE, bg=BLACK)
+    if analysis.get("bildtext"):
+        bs = max(16, h // 36)
+        tw, th = text_size(analysis["bildtext"], bs)
+        x = max(bs, (w - tw) // 2)
+        out = draw_text(out, analysis["bildtext"], (x, h - th - bs * 2), bs, WHITE, bg=BLACK)
+    return out

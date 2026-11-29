@@ -80,6 +80,9 @@ Kompaktheit und Kettenabstände nur bewerten, wenn das verteidigende Team wirkli
 nicht während eines Konters, Gegentors oder Gewühls im Strafraum.
 
 ## Regeln
+- Die Nummern sind im fertigen Video NICHT sichtbar. Verwende sie NUR in `markierungen`. In allen Texten
+  (`titel`, `bildtext`, `entstehung`, …) Spieler über Rolle/Position beschreiben: „der Ballführer“,
+  „der rechte Innenverteidiger“, „der einlaufende Stürmer“, „die beiden Absicherer“.
 - Bewerte nur, was im Material sichtbar ist. Formuliere vorsichtig („in dieser Szene“, „wirkt“), keine
   erfundenen Spielernamen, keine Rückennummern. Teams heißen „Team <Farbe>“ (z. B. „Team Rot“).
 - Schreibe für einen interessierten Fan: klar, konkret, Fachbegriffe kurz erklärt.
