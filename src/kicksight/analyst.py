@@ -117,7 +117,17 @@ QUOTA_PHRASES = ("usage limit", "rate limit", "limit reached", "/login", "not lo
 
 
 def find_claude() -> str | None:
-    return shutil.which("claude")
+    """Claude Code finden – auch wenn der Installer den PATH (noch) nicht gesetzt hat."""
+    found = shutil.which("claude")
+    if found:
+        return found
+    home = Path.home()
+    candidates = [home / ".local" / "bin" / "claude.exe", home / ".local" / "bin" / "claude",
+                  home / ".claude" / "local" / "claude.exe", home / ".claude" / "local" / "claude"]
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        candidates.append(Path(appdata) / "npm" / "claude.cmd")
+    return next((str(c) for c in candidates if c.is_file()), None)
 
 
 def build_prompt(pkg_dir: Path) -> str:

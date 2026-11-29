@@ -60,3 +60,13 @@ def test_timeout_real_process(tmp_path):
 
 def test_schema_requires_markings():
     assert "markierungen" in analyst.SCHEMA["required"]
+
+
+def test_find_claude_without_path(monkeypatch, tmp_path):
+    monkeypatch.setattr(analyst.shutil, "which", lambda name: None)
+    monkeypatch.setattr(analyst.Path, "home", lambda: tmp_path)
+    assert analyst.find_claude() is None
+    exe = tmp_path / ".local" / "bin" / "claude.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    assert analyst.find_claude() == str(exe)
