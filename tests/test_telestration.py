@@ -71,3 +71,21 @@ def test_render_clip_near_end(tmp_path, make_video):
     data = {"video": {"fps": 25.0, "width": 640, "height": 360}, "frames": [frame_dict()]}
     out = render_clip(v, data, SCENE, tmp_path / "s.mp4", "rot", "left")
     assert probe(out).frame_count < 263
+
+
+def test_read_range_frame_matches(tmp_path, make_video):
+    from kicksight.video import read_frames, read_range
+
+    v = _video(tmp_path, make_video, seconds=6)
+    all_frames = [f for _, f in read_frames(v)]
+    k = 100
+    got = next(iter(read_range(v, k / 25, k / 25 + 0.5)))
+    diffs = [np.abs(got.astype(int) - f.astype(int)).mean() for f in all_frames]
+    assert int(np.argmin(diffs)) == k
+
+
+def test_headline_uses_sub():
+    from kicksight.telestration import headline
+
+    s = Scene("luecke", 0, 0, 1, 1, 25.0, 1.0, "lateral")
+    assert "IN DER ABWEHRKETTE (25 m)" in headline(s, "rot")

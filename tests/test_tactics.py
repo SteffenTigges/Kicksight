@@ -57,3 +57,24 @@ def test_shape_gap():
 def test_shape_too_few():
     f = frame(1, [det(20, y, 0) for y in (10, 20, 30, 40, 50)])
     assert team_shape(f, 0, "left") is None
+
+
+def test_sides_majority_beats_single_wrong_sighting():
+    fr = [frame(t, [det(5, 34, 0, "goalkeeper")]) for t in (10, 11, 12)]
+    fr.append(frame(13, [det(100, 34, 0, "goalkeeper")]))
+    assert team_sides(fr)(13, 0) == "left"
+
+
+def test_possession_reset_on_cut():
+    a = frame(0, [det(30, 30, 0), det(31, 30, None, cls="ball")])
+    b = dict(frame(0.02, [det(30, 30, 0)]), shot_id=1)
+    assert possession([a, b]) == [0, None]
+
+
+def test_visible_min_depth():
+    from kicksight.tactics import visible_min_depth
+
+    H = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]  # Bildpixel = Meter
+    assert visible_min_depth(H, 105, 68, "left") == 0
+    H2 = [[1, 0, 15], [0, 1, 0], [0, 0, 1]]  # Bild zeigt erst ab x = 15 m
+    assert visible_min_depth(H2, 45, 68, "left") == 15

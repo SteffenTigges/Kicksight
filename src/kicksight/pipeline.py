@@ -241,15 +241,21 @@ def run_analysis(
             lab = teams.center_lab(t)
             team_info[str(t)] = {"lab": [round(float(v), 1) for v in lab], "name": color_name(lab)}
         if team_info["0"]["name"] == team_info["1"]["name"]:
-            team_info["0"]["name"] += " (hell)"
-            team_info["1"]["name"] += " (dunkel)"
+            light = 0 if team_info["0"]["lab"][0] >= team_info["1"]["lab"][0] else 1
+            team_info[str(light)]["name"] += " (hell)"
+            team_info[str(1 - light)]["name"] += " (dunkel)"
     data = {"source": source, "video": asdict(info), "analysis_step": step, "teams": team_info,
             "frames": [f.to_dict() for f in frames]}
     (result_dir / "daten" / "tracks.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
     print("Suche Schlüsselszenen …", file=sys.stderr)
-    clips = render_scenes(video, data, result_dir, log=(dbg.log if dbg else print))
-    print(f"{len(clips)} Schlüsselszenen gefunden → {result_dir / 'szenen'}")
+    try:
+        clips = render_scenes(video, data, result_dir, log=(dbg.log if dbg else print))
+        print(f"{len(clips)} Schlüsselszenen gefunden → {result_dir / 'szenen'}")
+    except Exception as e:  # Analyse-Daten und debug.zip trotzdem behalten
+        print(f"Hinweis: Schlüsselszenen konnten nicht erstellt werden ({e!r}).", file=sys.stderr)
+        if dbg:
+            dbg.log(f"Fehler bei Schlüsselszenen: {e!r}")
 
     pct = round(100 * calibrated_count / wide_analysed) if wide_analysed else 0
     summary = f"Spielfeld erkannt in {pct} % der Weitwinkel-Szenen."

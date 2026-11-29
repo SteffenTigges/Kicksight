@@ -6,7 +6,7 @@ import numpy as np
 
 from .draw import TEAM_COLORS
 from .pitch import to_pitch
-from .scenes import LINE_GAP_M, Scene
+from .scenes import Scene
 from .tactics import depth, team_shape
 from .text import draw_text, text_size
 
@@ -36,7 +36,9 @@ def _arrow_down(img, det, color):
     cv2.arrowedLine(img, (cx, top - 45), (cx, top), color, 5, cv2.LINE_AA, tipLength=0.4)
 
 
-def headline(scene: Scene, team_name: str, lateral: bool) -> str:
+def headline(scene: Scene, team_name: str, lateral: bool | None = None) -> str:
+    if lateral is None:
+        lateral = scene.sub == "lateral"
     team = f"TEAM {team_name.upper()}"
     if scene.kind == "kompakt":
         return f"{team} – KOMPAKT GEGEN DEN BALL"
@@ -56,7 +58,7 @@ def annotate(frame_img: np.ndarray, frame: dict, scene: Scene, side: str, team_n
         Hinv = np.linalg.inv(np.array(frame["homography"], float))
         color = team_color or TEAM_COLORS[scene.team]
         is_gap = scene.kind == "luecke"
-        lateral = is_gap and shape.line_gap_m <= LINE_GAP_M
+        lateral = is_gap and scene.sub == "lateral"
         back = sorted(shape.defenders, key=lambda i: dets[i]["pitch"][1])
         mid = sorted(shape.midfielders, key=lambda i: dets[i]["pitch"][1])
         back_img = _img_pts(Hinv, [dets[i]["pitch"] for i in back])
@@ -64,7 +66,7 @@ def annotate(frame_img: np.ndarray, frame: dict, scene: Scene, side: str, team_n
 
         # Fläche zwischen den Ketten
         if len(mid_img) >= 2:
-            poly = np.vstack([back_img, mid_img[::-1]]).reshape(-1, 1, 2)
+            poly = cv2.convexHull(np.vstack([back_img, mid_img]).astype(np.int32))  # nie „Fliege“-förmig
             layer = out.copy()
             cv2.fillPoly(layer, [poly], RED if (is_gap and not lateral) else color, cv2.LINE_AA)
             out = cv2.addWeighted(layer, 0.40 if is_gap else 0.35, out, 0.60 if is_gap else 0.65, 0)
@@ -107,7 +109,8 @@ def annotate(frame_img: np.ndarray, frame: dict, scene: Scene, side: str, team_n
 
     # Überschrift
     hsize = max(18, out.shape[0] // 24)
-    out = draw_text(out, headline(scene, team_name, lateral), (hsize, hsize), hsize, WHITE, bg=(0, 0, 0))
+    out = draw_text(out, headline(scene, team_name, scene.kind == "luecke" and scene.sub == "lateral"),
+                    (hsize, hsize), hsize, WHITE, bg=(0, 0, 0))
     if alpha >= 1:
         return out
     return cv2.addWeighted(out, alpha, frame_img, 1 - alpha, 0)

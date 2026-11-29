@@ -12,7 +12,7 @@ from .pitch import PITCH_LENGTH
 HALF = PITCH_LENGTH / 2
 
 
-def team_sides(frames: list[dict]) -> Callable[[float, int], str | None]:
+def team_sides(frames: list[dict], window_s: float = 45.0) -> Callable[[float, int], str | None]:
     """Seite des eigenen Tors je Team und Zeitpunkt – aus Torwart-Sichtungen (erkennt Seitenwechsel)."""
     seen: dict[int, list[tuple[float, str]]] = {0: [], 1: []}
     for f in frames:
@@ -30,6 +30,16 @@ def team_sides(frames: list[dict]) -> Callable[[float, int], str | None]:
         return min(cands, key=lambda s: abs(s[0] - t))
 
     def side(t: float, team: int) -> str | None:
+        # Mehrheit aller Sichtungen im Zeitfenster (einzelne falsch zugeordnete Torhüter kippen nichts)
+        votes = {"left": 0, "right": 0}
+        for tt, sd in seen[team]:
+            if abs(tt - t) <= window_s:
+                votes[sd] += 1
+        for tt, sd in seen[1 - team]:
+            if abs(tt - t) <= window_s:
+                votes["right" if sd == "left" else "left"] += 1
+        if votes["left"] != votes["right"]:
+            return "left" if votes["left"] > votes["right"] else "right"
         own, other = nearest(team, t), nearest(1 - team, t)
         if own and (not other or abs(own[0] - t) <= abs(other[0] - t)):
             return own[1]
@@ -45,7 +55,10 @@ def possession(frames: list[dict], radius_m: float = 2.5, min_frames: int = 3, h
     out: list[int | None] = []
     current: int | None = None
     candidate, streak, since_ball = None, 0, 10**9
+    shot = None
     for f in frames:
+        if f.get("shot_id") != shot:  # neuer Kameraschnitt: Besitz neu bestimmen
+            shot, current, candidate, streak, since_ball = f.get("shot_id"), None, None, 0, 10**9
         ball = next((d for d in f["detections"] if d["cls"] == "ball" and d.get("pitch")), None)
         owner = None
         if ball is not None:
@@ -84,6 +97,7 @@ class Shape:
     max_lateral_gap_m: float
     lateral_gap_pair: tuple[int, int] | None
     back_depth_m: float
+    n_players: int = 0
 
 
 def depth(x: float, own_side: str) -> float:
@@ -116,4 +130,18 @@ def team_shape(frame: dict, team: int, own_side: str) -> Shape | None:
         max_lateral_gap_m=float(gaps[k]) if len(gaps) else 0.0,
         lateral_gap_pair=(by_y[k], by_y[k + 1]) if len(gaps) else None,
         back_depth_m=float(np.median(dd)),
+        n_players=len(idx),
     )
+
+
+def visible_min_depth(homography, width: int, height: int, own_side: str) -> float:
+    """Wie nah ans eigene Tor reicht das Kamerabild? (kleinster sichtbarer Abstand zur Torlinie, m)
+
+    Nur untere Bildhälfte: oben sind meist Tribüne/Werbebanden, die keinen Feldpunkt ergeben.
+    """
+    from .pitch import to_pitch
+
+    H = np.asarray(homography, float)
+    probe = [(0, height), (width, height), (0, height * 0.55), (width, height * 0.55), (width / 2, height)]
+    xs = np.clip(to_pitch(H, probe)[:, 0], 0, PITCH_LENGTH)
+    return float(min(depth(x, own_side) for x in xs))

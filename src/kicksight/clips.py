@@ -18,26 +18,42 @@ def render_clip(video: Path, data: dict, scene: Scene, out_path: Path, team_name
     w, h = data["video"]["width"], data["video"]["height"]
     t = scene.freeze_frame / fps
     start = max(0.0, t - PRE_S - SLOW_S)
-    frames = list(read_range(video, start, t + POST_S + 1.0 / fps))
-    k = min(len(frames) - 1, int(round((t - start) * fps)))  # Index des Freeze-Bilds
-    if k < 0:
-        raise ValueError("Szene liegt außerhalb des Videos")
-    frame_data = next(f for f in data["frames"] if f["index"] == scene.freeze_frame)
+    k = int(round((t - start) * fps))  # Index des Freeze-Bilds im gelesenen Abschnitt
     slow_from = max(0, k - int(round(SLOW_S * fps)))
+    n_post = int(round(POST_S * fps))
+    n_freeze, n_fade = int(round(FREEZE_S * fps)), max(1, int(round(FADE_S * fps)))
+    frame_data = next(f for f in data["frames"] if f["index"] == scene.freeze_frame)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    full = annotate(frames[k], frame_data, scene, side, team_name, team_color=team_color)
+    full = None
+    # Bilder werden einzeln durchgereicht statt alle im Speicher gehalten (1080p: ~6 MB pro Bild)
     with VideoWriter(out_path, fps, (w, h)) as wr:
-        for f in frames[:slow_from]:
-            wr.write(f)
-        for f in frames[slow_from:k]:  # Zeitlupe: jedes Bild doppelt
-            wr.write(f)
-            wr.write(f)
-        n_freeze, n_fade = int(round(FREEZE_S * fps)), max(1, int(round(FADE_S * fps)))
-        for j in range(n_freeze):
-            wr.write(full if j >= n_fade else annotate(frames[k], frame_data, scene, side, team_name, (j + 1) / n_fade, team_color))
-        for f in frames[k + 1: k + 1 + int(round(POST_S * fps))]:
-            wr.write(f)
+        last = None
+        for j, f in enumerate(read_range(video, start, t + POST_S + 1.0 / fps)):
+            last = f
+            if j < slow_from:
+                wr.write(f)
+            elif j < k:  # Zeitlupe: jedes Bild doppelt
+                wr.write(f)
+                wr.write(f)
+            elif j == k:
+                full = _freeze(wr, f, frame_data, scene, side, team_name, team_color, n_freeze, n_fade)
+            elif j <= k + n_post:
+                wr.write(f)
+            else:
+                break
+        if full is None:  # Video endet vor dem Freeze-Bild → letztes Bild einfrieren
+            if last is None:
+                raise ValueError("Szene liegt außerhalb des Videos")
+            full = _freeze(wr, last, frame_data, scene, side, team_name, team_color, n_freeze, n_fade)
     # imencode + write_bytes statt imwrite: funktioniert unter Windows auch mit Umlauten im Pfad
     out_path.with_suffix(".jpg").write_bytes(cv2.imencode(".jpg", full, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes())
     return out_path
+
+
+def _freeze(wr, img, frame_data, scene, side, team_name, team_color, n_freeze, n_fade):
+    full = annotate(img, frame_data, scene, side, team_name, team_color=team_color)
+    for j in range(n_freeze):
+        a = min(1.0, (j + 1) / n_fade)
+        wr.write(full if a >= 1 else cv2.addWeighted(full, a, img, 1 - a, 0))
+    return full

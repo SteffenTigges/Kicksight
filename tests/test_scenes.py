@@ -60,3 +60,26 @@ def test_select_limits():
     assert len(select_scenes(many, FPS)) == 3
     close = [sc(0, 5), sc(150, 9)]
     assert [s.score for s in select_scenes(close, FPS)] == [9]
+
+
+def test_partial_view_rejected():
+    # Kamera zeigt erst ab 15 m – Abwehr bei 20 m ist evtl. nicht die echte Kette → keine Szene
+    frames = [make_frame(i) for i in range(0, 100, 2)]
+    for f in frames:
+        f["homography"] = [[1, 0, 15], [0, 1, 0], [0, 0, 1]]
+    d = {"video": {"fps": FPS, "width": 45, "height": 68}, "frames": frames}
+    assert not find_scenes(d)
+
+
+def test_full_view_accepted():
+    d = {"video": {"fps": FPS, "width": 105, "height": 68}, "frames": [make_frame(i) for i in range(0, 100, 2)]}
+    assert [s for s in find_scenes(d) if s.kind == "kompakt"]
+
+
+def test_short_dropouts_do_not_split_scene():
+    frames = [make_frame(i) for i in range(0, 100, 2)]
+    for f in frames[20:22]:  # 2 Analyse-Frames ohne Ball beim Gegner
+        f["detections"] = [d for d in f["detections"] if d["cls"] != "ball"]
+        for d in f["detections"][:8]:
+            d["pitch"][0] += 30  # Formation kurz unbrauchbar
+    assert len([s for s in find_scenes(data(frames)) if s.kind == "kompakt"]) == 1
