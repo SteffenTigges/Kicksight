@@ -17,6 +17,7 @@ dependencies = [
     "ultralytics>=8.3",
     "lap",
     "gdown",
+    "pillow",
 ]
 
 [project.optional-dependencies]

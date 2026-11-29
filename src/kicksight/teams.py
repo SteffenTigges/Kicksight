@@ -83,6 +83,9 @@ class TeamClassifier:
         # nicht als „Sonstige“ zählen
         self._limits = np.maximum(self._limits, 0.25 * float(np.linalg.norm(self.centers[0] - self.centers[1])))
 
+    def center_lab(self, team: int) -> np.ndarray:
+        return self.centers[team] / FEATURE_WEIGHTS
+
     def predict(self, color: np.ndarray, allow_other: bool = True) -> int:
         """0/1; 2 (Sonstige) nur wenn `allow_other` und die Farbe zu keinem Team passt."""
         d = np.linalg.norm(self.centers - np.asarray(color, float) * FEATURE_WEIGHTS, axis=1)

@@ -37,6 +37,7 @@ class FrameResult:
     wide: bool
     detections: list[Detection] = field(default_factory=list)
     calibrated: bool = False
+    homography: list[list[float]] | None = None  # Bild → Meter, 3×3
 
     def to_dict(self) -> dict:
         d = asdict(self)

@@ -176,6 +176,8 @@ def run_analysis(
                             d.pitch = (float(p[0]), float(p[1])) if on_pitch(p) else None
 
                 fr.calibrated = calibrated
+                if calibrated:
+                    fr.homography = [[round(float(v), 8) for v in row] for row in H]
                 fr.detections = players + ([ball] if ball is not None else [])
                 frames.append(fr)
                 if dbg:
@@ -190,7 +192,17 @@ def run_analysis(
         raise
 
     _progress(total, total)
-    data = {"source": source, "video": asdict(info), "analysis_step": step,
+    team_info = {}
+    if teams.fitted:
+        from .colors import color_name
+
+        for t in (0, 1):
+            lab = teams.center_lab(t)
+            team_info[str(t)] = {"lab": [round(float(v), 1) for v in lab], "name": color_name(lab)}
+        if team_info["0"]["name"] == team_info["1"]["name"]:
+            team_info["0"]["name"] += " (hell)"
+            team_info["1"]["name"] += " (dunkel)"
+    data = {"source": source, "video": asdict(info), "analysis_step": step, "teams": team_info,
             "frames": [f.to_dict() for f in frames]}
     (result_dir / "daten" / "tracks.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 

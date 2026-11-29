@@ -54,6 +54,7 @@ def test_end_to_end_umlaut_path(tmp_path, make_video):
     assert len(data["frames"]) == 40
     last = {d["track_id"]: d["team"] for d in data["frames"][-1]["detections"] if d["cls"] == "player"}
     assert last[2] == 0 and last[1] == 1  # weiß = Team 0, rot = Team 1
+    assert data["teams"]["1"]["name"] == "rot" and data["teams"]["0"]["name"] == "weiß"
 
 
 def test_closeup_frames_untouched(tmp_path, make_video):
@@ -132,8 +133,10 @@ def test_main_video_has_no_overlays(tmp_path, make_video):
 
 def test_pitch_positions_written(tmp_path, make_video):
     out = _run(tmp_path, make_video(tmp_path / "v.mp4", [pitch_frame()] * 20), FakeDetector(), keypoint_fn=kp_good)
-    last = _load(out)["frames"][-1]
+    data = _load(out)
+    last = data["frames"][-1]
     assert last["calibrated"] is True
+    assert np.array(last["homography"]).shape == (3, 3)
     for d in last["detections"]:
         x, y = d["pitch"]
         assert 0 <= x <= 105 and 0 <= y <= 68
