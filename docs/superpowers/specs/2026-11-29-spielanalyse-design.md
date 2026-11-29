@@ -188,3 +188,29 @@ Stufe 3 (Kommentar, Anzeigetafel, Phasen, Formation) und Stufe 4 (übrige Szenen
 
 Schwellwerte (außer den hier genannten), Glättungsverfahren, genaue Regeln der Phasenerkennung,
 Layout-Details des Berichts im beschriebenen Aufbau, Wahl der Ollama-Modellgröße, Dateiformate in `daten/`.
+
+## Neuausrichtung nach Test von Stufe 3a (vom Nutzer bestätigt)
+
+**Befund:** Die regelbasierten Szenen („kompakt“, „Lücke“) waren fußballerisch sinnlos (z. B. „Bayern kompakt“
+während des Gegentors). Ursache: Messung ohne Kenntnis der Spielphase. Highlights bestehen fast nur aus
+Torszenen/Chancen; organisierte Blockphasen kommen kaum vor.
+
+**Recherche (Analysten-Praxis):** Erst Spielphase bestimmen (eigener Ballbesitz, organisierte Verteidigung,
+Umschalten nach Ballverlust, Umschalten nach Ballgewinn, Standards). Torszenen analysieren: Wo begann der
+Angriff? Tortyp (Konter, Steilpass, Flanke, Rückpass in den Rückraum, Standard, Pressing-Ballgewinn,
+Fernschuss, Abpraller)? In welchem Moment kippt die Situation (Druck auf den Ball, Absicherung, Balance/
+gefährliche Räume)? Spieler ohne Ball (Laufwege)? Wenige, gut erklärte Szenen statt vieler.
+
+**Neue Arbeitsteilung:**
+- Das Tool erkennt weiter Spieler, Teams, Ball, Spielfeld (Meter) und zerlegt das Video in **Sequenzen**
+  (zusammenhängende Weitwinkel-Einstellungen).
+- Pro Sequenz entsteht ein **Analyse-Paket**: 4–6 Standbilder mit kleinen Spielernummern, Positionsdaten,
+  Spielrichtung, Ballbesitz-Schätzung.
+- **Claude (Claude Code auf dem PC des Nutzers, `claude -p`, Pro-Kontingent)** analysiert jedes Paket nach
+  der Analysten-Checkliste und antwortet mit festem JSON: relevant ja/nein, Phase, Tortyp, Team im Fokus,
+  Freeze-Bild, Wichtigkeit, Texte (Entstehung, Kipp-Moment, gut, schlecht, taktische Idee, kurzer Bildtext)
+  und **Zeichenbefehle** aus festem Vokabular (Kreis, Pfeil Pass/Lauf, Laufweg, Kette, Zone, Abstand).
+- Das Tool zeichnet die Befehle exakt (Positionen aus den Daten) und schneidet die Clips; Nummern sind im
+  Endergebnis nicht sichtbar. Höchstens 8 Szenen, nach Wichtigkeit.
+- Ohne Claude Code (nicht installiert/Kontingent leer): Hinweis, keine Szenen, Rest der Analyse bleibt.
+- Die Kompaktheits-/Lücken-Regeln entfallen als Szenenquelle.
