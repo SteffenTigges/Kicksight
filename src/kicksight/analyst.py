@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -107,35 +108,60 @@ class QuotaError(Exception):
     """Claude-Kontingent erschöpft oder nicht angemeldet – keine weiteren Aufrufe."""
 
 
+class AnalysisFailed(Exception):
+    """Diese eine Analyse hat nicht geklappt (Grund in der Meldung)."""
+
+
+QUOTA_PHRASES = ("usage limit", "rate limit", "limit reached", "/login", "not logged in", "please log in",
+                 "invalid api key", "authentication", "credit balance", "quota")
+
+
 def find_claude() -> str | None:
     return shutil.which("claude")
 
 
-def _is_quota(text: str) -> bool:
-    t = text.lower()
-    return any(k in t for k in ("limit", "login", "log in", "auth", "credit", "quota"))
+def build_prompt(pkg_dir: Path) -> str:
+    images = sorted(p.name for p in Path(pkg_dir).glob("bild*.jpg"))
+    return PROMPT + f"\nVorhandene Bilder (in dieser Reihenfolge): {', '.join(images)}\n"
 
 
-def analyse(pkg_dir: Path, claude_bin: str, timeout: int = 300) -> dict | None:
-    cmd = [claude_bin, "-p", "--output-format", "json", "--tools", "Read", "--allowedTools", "Read",
-           "--json-schema", json.dumps(SCHEMA, ensure_ascii=False)]
+def _run(cmd: list[str], prompt: str, cwd: Path, timeout: int) -> tuple[int, str, str]:
+    p = subprocess.Popen(cmd, cwd=str(cwd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, encoding="utf-8", errors="replace")
     try:
-        r = subprocess.run(cmd, input=PROMPT, cwd=str(pkg_dir), capture_output=True, text=True,
-                           encoding="utf-8", timeout=timeout)
+        out, err = p.communicate(prompt, timeout=timeout)
     except subprocess.TimeoutExpired:
-        return None
+        if os.name == "nt":  # ganzen Prozessbaum beenden (claude.cmd startet node als Kindprozess)
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
+        else:
+            p.kill()
+        try:
+            p.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        raise AnalysisFailed(f"Claude hat nicht innerhalb von {timeout} s geantwortet")
+    return p.returncode, out or "", err or ""
+
+
+def analyse(pkg_dir: Path, claude_bin: str, timeout: int = 300) -> dict:
+    """Gibt die Analyse zurück. Wirft QuotaError (alles stoppen) oder AnalysisFailed (nur diese Szene)."""
+    cmd = [claude_bin, "-p", "--output-format", "json", "--tools", "Read", "--allowedTools", "Read",
+           "--json-schema", json.dumps(SCHEMA)]  # ASCII-JSON: sicher auch über claude.cmd/cmd.exe
     try:
-        out = json.loads(r.stdout)
-    except (json.JSONDecodeError, TypeError):
-        if _is_quota((r.stdout or "") + (r.stderr or "")):
-            raise QuotaError((r.stderr or r.stdout or "").strip()[:300])
-        return None
+        code, stdout, stderr = _run(cmd, build_prompt(pkg_dir), Path(pkg_dir), timeout)
+    except OSError as e:
+        raise AnalysisFailed(f"Claude Code konnte nicht gestartet werden: {e}") from e
+    try:
+        out = json.loads(stdout)
+    except json.JSONDecodeError:
+        raise AnalysisFailed(f"Unerwartete Ausgabe von Claude Code (Exit-Code {code}): "
+                             f"{(stderr or stdout).strip()[:300]}")
     if out.get("is_error"):
-        msg = str(out.get("result", ""))
-        if _is_quota(msg):
+        msg = str(out.get("result", "")) or str(out.get("subtype", ""))
+        if any(ph in msg.lower() for ph in QUOTA_PHRASES):
             raise QuotaError(msg[:300])
-        return None
+        raise AnalysisFailed(f"Claude meldet einen Fehler: {msg[:300]}")
     result = out.get("structured_output")
     if not isinstance(result, dict) or "relevant" not in result:
-        return None
+        raise AnalysisFailed("Claude hat keine strukturierte Antwort geliefert")
     return result

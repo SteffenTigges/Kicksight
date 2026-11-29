@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import cv2
@@ -63,6 +64,8 @@ def draw_numbers(img: np.ndarray, frame: dict, numbers: dict[int, int], data: di
 
 
 def build_package(video: Path, data: dict, seq: Sequence, out_dir: Path) -> Path:
+    if out_dir.exists():  # Reste früherer Läufe entfernen, sonst liest Claude alte Bilder
+        shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     fps = float(data["video"]["fps"])
     by = frames_by_index(data)

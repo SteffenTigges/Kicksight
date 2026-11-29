@@ -1,7 +1,4 @@
 import json
-import subprocess
-import types
-
 import pytest
 
 from kicksight import analyst
@@ -11,38 +8,54 @@ GOOD = {"relevant": True, "wichtigkeit": 4, "titel": "TEAM ROT – KONTER", "pha
         "gut": "", "schlecht": "", "taktische_idee": "", "markierungen": [{"typ": "kreis", "spieler": [3]}]}
 
 
-def fake_run(stdout="", stderr="", exc=None, seen=None):
-    def run(cmd, **kw):
+def fake_run(stdout="", stderr="", exc=None, seen=None, code=0):
+    def run(cmd, prompt, cwd, timeout):
         if seen is not None:
-            seen.update(kw, cmd=cmd)
+            seen.update(cmd=cmd, input=prompt, cwd=str(cwd))
         if exc:
             raise exc
-        return types.SimpleNamespace(stdout=stdout, stderr=stderr, returncode=0)
+        return code, stdout, stderr
     return run
 
 
 def test_valid_answer(monkeypatch, tmp_path):
     seen = {}
-    monkeypatch.setattr(subprocess, "run", fake_run(json.dumps({"is_error": False, "structured_output": GOOD}), seen=seen))
+    (tmp_path / "bild1.jpg").write_bytes(b"x")
+    monkeypatch.setattr(analyst, "_run", fake_run(json.dumps({"is_error": False, "structured_output": GOOD}), seen=seen))
     assert analyst.analyse(tmp_path, "claude")["titel"] == "TEAM ROT – KONTER"
-    assert "Spielanalyst" in seen["input"] and seen["cwd"] == str(tmp_path)
+    assert "Spielanalyst" in seen["input"] and "bild1.jpg" in seen["input"] and seen["cwd"] == str(tmp_path)
     assert "-p" in seen["cmd"] and "--json-schema" in seen["cmd"]
+    assert seen["cmd"][-1].isascii()
 
 
 def test_quota(monkeypatch, tmp_path):
-    monkeypatch.setattr(subprocess, "run", fake_run(json.dumps({"is_error": True, "result": "Claude usage limit reached"})))
+    monkeypatch.setattr(analyst, "_run", fake_run(json.dumps({"is_error": True, "result": "Claude usage limit reached"})))
     with pytest.raises(analyst.QuotaError):
         analyst.analyse(tmp_path, "claude")
 
 
-def test_broken_json(monkeypatch, tmp_path):
-    monkeypatch.setattr(subprocess, "run", fake_run("kein json"))
-    assert analyst.analyse(tmp_path, "claude") is None
+def test_other_error_is_not_quota(monkeypatch, tmp_path):
+    monkeypatch.setattr(analyst, "_run", fake_run(json.dumps({"is_error": True, "result": "author field invalid"})))
+    with pytest.raises(analyst.AnalysisFailed):
+        analyst.analyse(tmp_path, "claude")
 
 
-def test_timeout(monkeypatch, tmp_path):
-    monkeypatch.setattr(subprocess, "run", fake_run(exc=subprocess.TimeoutExpired("claude", 1)))
-    assert analyst.analyse(tmp_path, "claude") is None
+def test_broken_json_reports_stderr(monkeypatch, tmp_path):
+    monkeypatch.setattr(analyst, "_run", fake_run("kein json", stderr="unknown option --json-schema", code=1))
+    with pytest.raises(analyst.AnalysisFailed, match="unknown option"):
+        analyst.analyse(tmp_path, "claude")
+
+
+def test_start_failure(monkeypatch, tmp_path):
+    monkeypatch.setattr(analyst, "_run", fake_run(exc=OSError("not found")))
+    with pytest.raises(analyst.AnalysisFailed, match="nicht gestartet"):
+        analyst.analyse(tmp_path, "claude")
+
+
+def test_timeout_real_process(tmp_path):
+    import sys
+    with pytest.raises(analyst.AnalysisFailed, match="nicht innerhalb"):
+        analyst._run([sys.executable, "-c", "import time; time.sleep(30)"], "", tmp_path, timeout=1)
 
 
 def test_schema_requires_markings():

@@ -23,6 +23,9 @@ def publish(result_dir: Path, root: Path | None = None) -> Path | None:
         return None
     dest = root / "Kicksight" / result_dir.name
     dest.mkdir(parents=True, exist_ok=True)
+    for old in dest.iterdir():  # Szenen eines früheren Laufs ersetzen
+        if old.is_file() and old.suffix.lower() in (".mp4", ".jpg", ".txt"):
+            old.unlink()
     for f in src.iterdir():
         if f.is_file():
             shutil.copy2(f, dest / f.name)

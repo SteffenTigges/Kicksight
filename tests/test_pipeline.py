@@ -307,3 +307,23 @@ def test_onedrive_publish(tmp_path, make_video, monkeypatch):
     v = make_video(tmp_path / "spiel.mp4", [match_frame()] * (6 * 25), fps=25)
     _run(tmp_path, v, MatchDetector(), keypoint_fn=kp_big, team_classifier=TeamClassifier(warmup_samples=20))
     assert list((tmp_path / "od" / "Kicksight" / "spiel").glob("*.mp4"))
+
+
+def test_repeated_failure_aborts_with_note(tmp_path, make_video, monkeypatch):
+    import kicksight.analyst as an
+
+    calls = []
+
+    def boom(pkg, claude, timeout=300):
+        calls.append(1)
+        raise an.AnalysisFailed("unknown option --json-schema")
+
+    monkeypatch.setattr(an, "find_claude", lambda: "claude")
+    monkeypatch.setattr(an, "analyse", boom)
+    frames = []
+    for k in range(5):  # 5 Sequenzen, getrennt durch Nahaufnahmen
+        frames += [match_frame()] * (4 * 25) + [solid((128, 128, 128), 640, 360)] * 25
+    out = _run(tmp_path, make_video(tmp_path / "s.mp4", frames, fps=25), MatchDetector(), keypoint_fn=kp_big,
+               publish_cloud=False)
+    assert len(calls) == 3
+    assert "dreimal denselben Fehler" in (out / "szenen" / "uebersicht.txt").read_text(encoding="utf-8")

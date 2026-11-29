@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -57,14 +58,16 @@ def _scene_text(a: dict, t: float) -> str:
 
 def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[Path]:
     """Sequenzen → Analyse-Pakete → Claude → Clips, Bilder und Texte in `szenen/`."""
-    from .analyst import QuotaError, analyse, find_claude
+    from .analyst import AnalysisFailed, QuotaError, analyse, find_claude
     from .clips import render_clip
     from .drawing import render_analysis
     from .package import build_package
     from .sequences import find_sequences, pick_for_analysis
 
     out_dir = result_dir / "szenen"
-    out_dir.mkdir(exist_ok=True)
+    if out_dir.exists():  # alte Szenen eines früheren Laufs entfernen
+        shutil.rmtree(out_dir)
+    out_dir.mkdir()
     header = "Schlüsselszenen (Zeit = Stelle im Video)\n\n"
     claude = find_claude()
     if not claude:
@@ -76,7 +79,13 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
     size = (data["video"]["width"], data["video"]["height"])
     by = {f["index"]: f for f in data["frames"]}
     seqs = pick_for_analysis(find_sequences(data))
-    results, notes = [], []
+    results, notes, fails = [], [], []
+
+    def save():
+        (result_dir / "daten" / "analysen.json").write_text(json.dumps(
+            [{"von_s": s.start_frame / fps, "bis_s": s.end_frame / fps, "paket": str(p.name), "analyse": a}
+             for s, p, a in results], ensure_ascii=False, indent=1), encoding="utf-8")
+
     for i, seq in enumerate(seqs, start=1):
         pkg = build_package(video, data, seq, result_dir / "daten" / "pakete" / f"{i:02d}")
         print(f"Claude analysiert Szene {i}/{len(seqs)} …", file=sys.stderr, flush=True)
@@ -88,14 +97,18 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
             log(msg)
             notes.append("Hinweis: Nicht alle Szenen konnten analysiert werden (Claude-Kontingent/Anmeldung).")
             break
-        if a is None:
-            log(f"Szene {i}: keine gültige Antwort von Claude")
+        except AnalysisFailed as e:
+            print(f"  Szene {i} nicht analysiert: {e}", file=sys.stderr)
+            log(f"Szene {i}: {e}")
+            fails.append(str(e))
+            if len(fails) >= 3 and len(set(fails[-3:])) == 1 and not results:
+                notes.append(f"Hinweis: Claude Code hat dreimal denselben Fehler gemeldet – abgebrochen: {e}")
+                print("Dreimal derselbe Fehler – breche die Claude-Analyse ab.", file=sys.stderr)
+                break
             continue
         results.append((seq, pkg, a))
-
-    (result_dir / "daten" / "analysen.json").write_text(json.dumps(
-        [{"von_s": s.start_frame / fps, "bis_s": s.end_frame / fps, "paket": str(p.name), "analyse": a}
-         for s, p, a in results], ensure_ascii=False, indent=1), encoding="utf-8")
+        save()
+    save()
 
     chosen = sorted([r for r in results if r[2].get("relevant")],
                     key=lambda r: (-r[2].get("wichtigkeit", 1), r[0].start_frame))[:MAX_SCENES]
@@ -311,9 +324,13 @@ def run_analysis(
     if publish_cloud:
         from .sync import publish
 
-        dest = publish(result_dir)
-        if dest:
-            print(f"Szenen liegen auch in OneDrive: {dest}  (auf dem Handy: OneDrive-App → Kicksight)")
+        try:
+            dest = publish(result_dir)
+            if dest:
+                print(f"Szenen liegen auch in OneDrive: {dest}  (auf dem Handy: OneDrive-App → Kicksight)")
+        except OSError as e:  # OneDrive sperrt Datei, offline, Platte voll …
+            print(f"Hinweis: Kopieren nach OneDrive hat nicht geklappt ({e}). Szenen liegen im output-Ordner.",
+                  file=sys.stderr)
 
     pct = round(100 * calibrated_count / wide_analysed) if wide_analysed else 0
     summary = f"Spielfeld erkannt in {pct} % der Weitwinkel-Szenen."
