@@ -32,9 +32,14 @@ if "%LINK%"=="" (
 )
 
 echo.
-echo  Analyse laeuft. Das kann einige Minuten dauern ...
+set "LIMIT="
+set /p KURZ=" Nur kurzer Test mit den ersten 2 Minuten? (j/n): "
+if /i "%KURZ%"=="j" set "LIMIT=--max-seconds 120"
+
 echo.
-kicksight analyse "%LINK%" --max-seconds 90 --debug
+echo  Analyse laeuft. Beim ganzen Video kann das 30-60 Minuten dauern ...
+echo.
+kicksight analyse "%LINK%" %LIMIT% --debug
 
 echo.
 echo  Fertig! Der Ergebnis-Ordner wird jetzt geoeffnet.

@@ -4,7 +4,7 @@ Automatische Videoanalyse von Fußball-Highlights. Du gibst einen YouTube-Link o
 Videodatei ein und bekommst ein Video zurück, in dem die Spieler in ihren Teamfarben eingekreist
 sind und der Ball markiert ist. Läuft komplett kostenlos auf deinem PC mit Nvidia-Grafikkarte.
 
-> **Stand: Stufe 2 (Ruhe & Spielfeld).** Taktikkarte, Abwehrketten, Pässe, „bessere Option“,
+> **Stand: Stufe 3a (erste Schlüsselszenen).** Taktikkarte, Abwehrketten, Pässe, „bessere Option“,
 > Tor-Detektor, PDF-Bericht und QR-Code fürs Handy folgen in den nächsten Stufen
 > (siehe `docs/superpowers/specs/2026-11-29-kicksight-design.md`).
 
@@ -83,7 +83,8 @@ Alles landet im Ordner `output\<Videoname>\`:
 
 | Datei | Inhalt |
 |---|---|
-| `analyse.mp4` | Das Video (Markierungen nur in Schlüsselszenen – kommen in Stufe 4) |
+| `szenen\` | **Schlüsselszenen** als Clips (`.mp4`) und Standbilder (`.jpg`), dazu `uebersicht.txt` |
+| `analyse.mp4` | Das ganze Video ohne Markierungen |
 | `daten\tracks.json` | Rohdaten pro Frame: Spieler, Teams, Positionen in Metern |
 | `debug\…`, `debug.zip` | nur mit `--debug` |
 
@@ -96,6 +97,18 @@ USB-Kabel oder Telegram. Bei WhatsApp als **Dokument** senden, sonst leidet die 
 
 Bei Nahaufnahmen, Jubelszenen und Publikum zeichnet das Programm bewusst nichts ein, weil dort
 kaum Spielfeld zu sehen ist.
+
+## Schlüsselszenen
+
+Das Programm sucht Momente, in denen ein Team **gegen den Ball** steht und dabei
+
+- **kompakt** ist (Abwehr und Mittelfeld höchstens 10 m auseinander), oder
+- eine **Lücke** lässt (mehr als 15 m zwischen den Ketten oder mehr als 14 m zwischen zwei Abwehrspielern).
+
+Jeder Clip läuft normal an, wird langsamer, friert dann ein und zeigt die Markierungen: Kreise unter
+den Spielern, Linien für Abwehr- und Mittelfeldkette, Abstände in Metern und die Fläche dazwischen
+(bei Lücken rot, mit Pfeil auf den freien Gegenspieler). Die Teams heißen nach ihrer Trikotfarbe
+(„Team Rot“). Weitere Szenentypen (Pressing, Konter, Spielaufbau, Tore …) folgen.
 
 ## Probleme?
 

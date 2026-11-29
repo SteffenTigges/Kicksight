@@ -62,6 +62,9 @@ class DebugOutput:
             z.write(self.dir / "log.txt", "debug/log.txt")
             for p in sorted(self.stills.glob("*.jpg")):
                 z.write(p, f"debug/stills/{p.name}")
+            for p in sorted((self.result_dir / "szenen").glob("*.jpg")) + \
+                    sorted((self.result_dir / "szenen").glob("*.txt")):
+                z.write(p, f"szenen/{p.name}")
             tracks = self.result_dir / "daten" / "tracks.json"
             if tracks.is_file():
                 z.write(tracks, "daten/tracks.json")

@@ -204,3 +204,56 @@ def test_debug_zip_written_on_crash(tmp_path, make_video):
 
     log = zipfile.ZipFile(zp).read("debug/log.txt").decode("utf-8")
     assert "ABBRUCH" in log and "CUDA" in log
+
+
+# --- Stufe 3a ---
+H_BIG = cv2.getPerspectiveTransform(np.float32([[0, 0], [105, 0], [105, 68], [0, 68]]),
+                                    np.float32([[0, 0], [640, 0], [640, 360], [0, 360]]))
+
+
+def kp_big(frame):
+    xy = cv2.perspectiveTransform(PITCH_VERTICES.reshape(-1, 1, 2).astype(np.float32), H_BIG).reshape(-1, 2)
+    return xy, np.full(32, 0.9)
+
+
+def _box(x, y, w=10, h=26):
+    px, py = cv2.perspectiveTransform(np.float32([[[x, y]]]), H_BIG)[0, 0]
+    return (float(px - w / 2), float(py - h), float(px + w / 2), float(py))
+
+
+RED_POS = [(20, y) for y in (20, 30, 40, 50)] + [(27, y) for y in (22, 32, 42, 52)]
+WHITE_POS = [(60, y) for y in (10, 20, 30, 40, 50, 60)] + [(45, 30), (45, 45)]
+
+
+class MatchDetector(FakeDetector):
+    def detect(self, frame):
+        self.calls += 1
+        dets = [Detection(_box(x, y), "player", 0.9, k + 1, role="player") for k, (x, y) in enumerate(RED_POS)]
+        dets += [Detection(_box(x, y), "player", 0.9, 20 + k, role="player") for k, (x, y) in enumerate(WHITE_POS)]
+        dets += [Detection(_box(2, 34), "player", 0.9, 40, role="goalkeeper"),
+                 Detection(_box(103, 34), "player", 0.9, 41, role="goalkeeper")]
+        bx1, by1, bx2, by2 = _box(60.5, 30, 4, 4)
+        dets.append(Detection((bx1, by1, bx2, by2), "ball", 0.8))
+        return dets
+
+
+def match_frame():
+    f = solid(GREEN, 640, 360)
+    for pos, col in ((RED_POS + [(2, 34)], (30, 30, 220)), (WHITE_POS + [(103, 34)], (240, 240, 240))):
+        for x, y in pos:
+            x1, y1, x2, y2 = map(int, _box(x, y))
+            f[y1:y2, x1:x2] = col
+    return f
+
+
+def test_scenes_rendered(tmp_path, make_video):
+    v = make_video(tmp_path / "spiel.mp4", [match_frame()] * (12 * 25), fps=25)
+    out = _run(tmp_path, v, MatchDetector(), keypoint_fn=kp_big, team_classifier=TeamClassifier(warmup_samples=20))
+    names = [p.name for p in (out / "szenen").iterdir()]
+    assert any("kompakt" in n and "team-rot" in n and n.endswith(".mp4") for n in names), names
+    assert any(n.endswith(".jpg") for n in names) and "uebersicht.txt" in names
+
+
+def test_no_scenes_message(tmp_path, make_video):
+    out = _run(tmp_path, make_video(tmp_path / "v.mp4", [pitch_frame()] * 10), FakeDetector(), keypoint_fn=kp_none)
+    assert "Keine passenden Szenen gefunden" in (out / "szenen" / "uebersicht.txt").read_text(encoding="utf-8")

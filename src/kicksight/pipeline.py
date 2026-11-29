@@ -34,6 +34,47 @@ def _load_keypoints(device: str | None) -> KeypointFn | None:
         return None
 
 
+DESCRIPTIONS = {"kompakt": "kompakt gegen den Ball", "luecke": "Lücke zwischen/in den Ketten"}
+
+
+def _safe(name: str) -> str:
+    return "".join(c if c.isalnum() else "-" for c in name).strip("-")
+
+
+def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[Path]:
+    """Schlüsselszenen finden, Clips + Standbilder nach `szenen/` schreiben, Übersicht anlegen."""
+    from .clips import render_clip
+    from .colors import display_bgr
+    from .scenes import find_scenes, select_scenes
+    from .tactics import team_sides
+
+    out_dir = result_dir / "szenen"
+    out_dir.mkdir(exist_ok=True)
+    fps = float(data["video"]["fps"])
+    scenes = select_scenes(find_scenes(data), fps)
+    sides = team_sides(data["frames"])
+    lines, paths = [], []
+    for n, sc in enumerate(scenes, start=1):
+        info = data.get("teams", {}).get(str(sc.team), {})
+        name = info.get("name", f"{sc.team + 1}")
+        color = display_bgr(info["lab"]) if "lab" in info else None
+        t = sc.freeze_frame / fps
+        mm, ss = int(t // 60), int(t % 60)
+        path = out_dir / f"{n:02d}_{sc.kind}_team-{_safe(name)}_{mm:02d}m{ss:02d}s.mp4"
+        side = sides(t, sc.team)
+        try:
+            render_clip(video, data, sc, path, name, side, color)
+        except Exception as e:  # einzelne kaputte Szene darf die Analyse nicht abbrechen
+            log(f"Szene {n} übersprungen: {e!r}")
+            continue
+        paths.append(path)
+        lines.append(f"{n:02d}  {mm:02d}:{ss:02d}  Team {name.capitalize():<12} {DESCRIPTIONS[sc.kind]} ({sc.value_m:.0f} m)")
+    text = "\n".join(lines) if lines else "Keine passenden Szenen gefunden."
+    header = "Schlüsselszenen (Zeit = Stelle im Video)\n\n"
+    (out_dir / "uebersicht.txt").write_text(header + text + "\n", encoding="utf-8")
+    return paths
+
+
 def _assign_goalkeepers(field_players, voter: TrackTeamVoter) -> None:
     """Torwart trägt eigene Farben → Team = das Team, dessen Spieler im Bild näher stehen (x-Mittel)."""
     import numpy as np
@@ -205,6 +246,10 @@ def run_analysis(
     data = {"source": source, "video": asdict(info), "analysis_step": step, "teams": team_info,
             "frames": [f.to_dict() for f in frames]}
     (result_dir / "daten" / "tracks.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    print("Suche Schlüsselszenen …", file=sys.stderr)
+    clips = render_scenes(video, data, result_dir, log=(dbg.log if dbg else print))
+    print(f"{len(clips)} Schlüsselszenen gefunden → {result_dir / 'szenen'}")
 
     pct = round(100 * calibrated_count / wide_analysed) if wide_analysed else 0
     summary = f"Spielfeld erkannt in {pct} % der Weitwinkel-Szenen."
