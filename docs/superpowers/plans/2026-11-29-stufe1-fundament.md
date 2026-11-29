@@ -148,7 +148,7 @@
   - `jersey_color(frame: np.ndarray, bbox) -> np.ndarray | None` — Oberkörper-Ausschnitt (y 15–50 %, x 25–75 % der Box), Rasenpixel (Maske aus Task 4) entfernt, Median in Lab; `None` wenn < 20 Pixel übrig.
   - `class TeamClassifier(warmup_samples: int = 200, other_factor: float = 2.5)`:
     - `add_sample(color)`; `ready -> bool`; `fit()` — KMeans k=2 (`n_init=10, random_state=0`) auf Lab-Farben; Team 0 = Cluster mit hellerer L-Komponente (stabile Reihenfolge).
-    - `predict(color) -> int` — 0/1; 2 wenn Abstand zum nächsten Zentrum > `other_factor` × Median-Abstand der Trainingssamples zu ihrem Zentrum.
+    - `predict(color) -> int` — 0/1; 2 wenn Abstand zum nächsten Zentrum > `other_factor` × 90.-Perzentil-Abstand (mind. 6) der Trainingssamples zu ihrem Zentrum.
   - `class TrackTeamVoter()`: `vote(track_id, team) -> int` liefert Mehrheitsteam der letzten 30 Stimmen dieses Tracks.
 
 - [ ] **Step 1: Tests**
