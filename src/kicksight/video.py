@@ -64,7 +64,7 @@ def read_frames(path: Path, max_seconds: float | None = None) -> Iterator[tuple[
 class VideoWriter:
     """H.264/yuv420p mit +faststart – läuft auf jedem Handy und Tablet."""
 
-    def __init__(self, path: Path, fps: float, size: tuple[int, int]):
+    def __init__(self, path: Path, fps: float, size: tuple[int, int], quality: int = 7):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.src_w, self.src_h = size
@@ -77,7 +77,7 @@ class VideoWriter:
             codec="libx264",
             pix_fmt_in="bgr24",
             pix_fmt_out="yuv420p",
-            quality=7,
+            quality=quality,
             macro_block_size=1,
             output_params=["-movflags", "+faststart"],
         )

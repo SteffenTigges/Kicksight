@@ -34,43 +34,93 @@ def _load_keypoints(device: str | None) -> KeypointFn | None:
         return None
 
 
-DESCRIPTIONS = {"kompakt": "kompakt gegen den Ball", "luecke": "Lücke zwischen/in den Ketten"}
+MAX_SCENES = 8
+NO_CLAUDE = ("Claude Code ist nicht installiert – Schlüsselszenen werden übersprungen.\n"
+             "Anleitung: README, Abschnitt „Claude Code einrichten“.")
 
 
 def _safe(name: str) -> str:
-    return "".join(c if c.isalnum() else "-" for c in name).strip("-")
+    import re
+
+    return re.sub(r"-+", "-", "".join(c if c.isalnum() else "-" for c in name)).strip("-")
+
+
+def _scene_text(a: dict, t: float) -> str:
+    rows = [a["titel"], "", f"Stelle im Video: {int(t // 60):02d}:{int(t % 60):02d}  |  {a['phase']}  |  "
+            f"Tortyp: {a['tortyp']}  |  Im Fokus: {a['team_im_fokus']}", ""]
+    for key, label in (("entstehung", "Entstehung"), ("kipp_moment", "Moment, in dem es kippt"), ("gut", "Gut"),
+                       ("schlecht", "Schlecht"), ("taktische_idee", "Taktische Idee")):
+        if a.get(key):
+            rows += [f"{label}:", a[key], ""]
+    return "\n".join(rows)
 
 
 def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[Path]:
-    """Schlüsselszenen finden, Clips + Standbilder nach `szenen/` schreiben, Übersicht anlegen."""
+    """Sequenzen → Analyse-Pakete → Claude → Clips, Bilder und Texte in `szenen/`."""
+    from .analyst import QuotaError, analyse, find_claude
     from .clips import render_clip
-    from .colors import display_bgr
-    from .scenes import find_scenes, select_scenes
-    from .tactics import team_sides
+    from .drawing import render_analysis
+    from .package import build_package
+    from .sequences import find_sequences, pick_for_analysis
 
     out_dir = result_dir / "szenen"
     out_dir.mkdir(exist_ok=True)
+    header = "Schlüsselszenen (Zeit = Stelle im Video)\n\n"
+    claude = find_claude()
+    if not claude:
+        print(NO_CLAUDE, file=sys.stderr)
+        (out_dir / "uebersicht.txt").write_text(header + NO_CLAUDE + "\n", encoding="utf-8")
+        return []
+
     fps = float(data["video"]["fps"])
-    scenes = select_scenes(find_scenes(data), fps)
-    sides = team_sides(data["frames"])
-    lines, paths = [], []
-    for n, sc in enumerate(scenes, start=1):
-        info = data.get("teams", {}).get(str(sc.team), {})
-        name = info.get("name", f"{sc.team + 1}")
-        color = display_bgr(info["lab"]) if "lab" in info else None
-        t = sc.freeze_frame / fps
-        mm, ss = int(t // 60), int(t % 60)
-        path = out_dir / f"{n:02d}_{sc.kind}_team-{_safe(name)}_{mm:02d}m{ss:02d}s.mp4"
-        side = sides(t, sc.team)
+    size = (data["video"]["width"], data["video"]["height"])
+    by = {f["index"]: f for f in data["frames"]}
+    seqs = pick_for_analysis(find_sequences(data))
+    results, notes = [], []
+    for i, seq in enumerate(seqs, start=1):
+        pkg = build_package(video, data, seq, result_dir / "daten" / "pakete" / f"{i:02d}")
+        print(f"Claude analysiert Szene {i}/{len(seqs)} …", file=sys.stderr, flush=True)
         try:
-            render_clip(video, data, sc, path, name, side, color)
+            a = analyse(pkg, claude)
+        except QuotaError as e:
+            msg = f"Claude nicht verfügbar (Kontingent aufgebraucht oder nicht angemeldet): {e}"
+            print(msg, file=sys.stderr)
+            log(msg)
+            notes.append("Hinweis: Nicht alle Szenen konnten analysiert werden (Claude-Kontingent/Anmeldung).")
+            break
+        if a is None:
+            log(f"Szene {i}: keine gültige Antwort von Claude")
+            continue
+        results.append((seq, pkg, a))
+
+    (result_dir / "daten" / "analysen.json").write_text(json.dumps(
+        [{"von_s": s.start_frame / fps, "bis_s": s.end_frame / fps, "paket": str(p.name), "analyse": a}
+         for s, p, a in results], ensure_ascii=False, indent=1), encoding="utf-8")
+
+    chosen = sorted([r for r in results if r[2].get("relevant")],
+                    key=lambda r: (-r[2].get("wichtigkeit", 1), r[0].start_frame))[:MAX_SCENES]
+    chosen.sort(key=lambda r: r[0].start_frame)
+    lines, paths = [], []
+    for n, (seq, pkg, a) in enumerate(chosen, start=1):
+        numbers = {int(k): v for k, v in json.loads((pkg / "nummern.json").read_text(encoding="utf-8")).items()}
+        k = min(max(1, int(a.get("freeze_bild", 1))), len(seq.keyframes))
+        freeze = seq.keyframes[k - 1]
+        frame = by[freeze]
+        t = freeze / fps
+        slug = _safe(a["titel"].lower())[:45] or "szene"
+        path = out_dir / f"{n:02d}_{slug}_{int(t // 60):02d}m{int(t % 60):02d}s.mp4"
+        try:
+            render_clip(video, fps, size, freeze, lambda img, f=frame, a=a, nb=numbers: render_analysis(img, f, a, nb, data),
+                        path, min_start_s=seq.start_frame / fps)
         except Exception as e:  # einzelne kaputte Szene darf die Analyse nicht abbrechen
             log(f"Szene {n} übersprungen: {e!r}")
             continue
+        path.with_suffix(".txt").write_text(_scene_text(a, t), encoding="utf-8")
         paths.append(path)
-        lines.append(f"{n:02d}  {mm:02d}:{ss:02d}  Team {name.capitalize():<12} {DESCRIPTIONS[sc.kind]} ({sc.value_m:.0f} m)")
-    text = "\n".join(lines) if lines else "Keine passenden Szenen gefunden."
-    header = "Schlüsselszenen (Zeit = Stelle im Video)\n\n"
+        lines.append(f"{n:02d}  {int(t // 60):02d}:{int(t % 60):02d}  {a['titel']}\n    {a.get('bildtext', '')}")
+    text = "\n\n".join(lines) if lines else "Keine aussagekräftigen Szenen gefunden."
+    if notes:
+        text += "\n\n" + "\n".join(notes)
     (out_dir / "uebersicht.txt").write_text(header + text + "\n", encoding="utf-8")
     return paths
 
@@ -106,6 +156,7 @@ def run_analysis(
     keypoint_fn: KeypointFn | None = None,
     debug: bool = False,
     analysis_fps: float = 25.0,
+    publish_cloud: bool = True,
 ) -> Path:
     video = fetch_video(source, Path(cache_dir))
     info = probe(video)
@@ -256,6 +307,13 @@ def run_analysis(
         print(f"Hinweis: Schlüsselszenen konnten nicht erstellt werden ({e!r}).", file=sys.stderr)
         if dbg:
             dbg.log(f"Fehler bei Schlüsselszenen: {e!r}")
+
+    if publish_cloud:
+        from .sync import publish
+
+        dest = publish(result_dir)
+        if dest:
+            print(f"Szenen liegen auch in OneDrive: {dest}  (auf dem Handy: OneDrive-App → Kicksight)")
 
     pct = round(100 * calibrated_count / wide_analysed) if wide_analysed else 0
     summary = f"Spielfeld erkannt in {pct} % der Weitwinkel-Szenen."

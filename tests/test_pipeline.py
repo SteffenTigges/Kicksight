@@ -1,3 +1,5 @@
+import pytest
+from pathlib import Path
 import json
 
 import numpy as np
@@ -38,6 +40,17 @@ class FakeDetector:
 
     def reset(self):
         self.resets += 1
+
+
+@pytest.fixture(autouse=True)
+def _no_real_claude_or_cloud(monkeypatch):
+    """Tests dürfen nie das echte Claude Code aufrufen oder in ein echtes OneDrive schreiben."""
+    import kicksight.analyst as an
+
+    monkeypatch.setattr(an, "find_claude", lambda: None)
+    for var in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr("kicksight.sync.Path.home", lambda: Path("/nonexistent-home"))
 
 
 def _run(tmp_path, video, det, **kw):
@@ -246,14 +259,51 @@ def match_frame():
     return f
 
 
-def test_scenes_rendered(tmp_path, make_video):
-    v = make_video(tmp_path / "spiel.mp4", [match_frame()] * (12 * 25), fps=25)
-    out = _run(tmp_path, v, MatchDetector(), keypoint_fn=kp_big, team_classifier=TeamClassifier(warmup_samples=20))
-    names = [p.name for p in (out / "szenen").iterdir()]
-    assert any("kompakt" in n and "team-rot" in n and n.endswith(".mp4") for n in names), names
-    assert any(n.endswith(".jpg") for n in names) and "uebersicht.txt" in names
+ANALYSE = {"relevant": True, "wichtigkeit": 4, "titel": "TEAM ROT – KOMPAKTER BLOCK", "phase": "Organisierte Verteidigung",
+           "tortyp": "kein Torabschluss", "team_im_fokus": "Team Rot", "freeze_bild": 3,
+           "bildtext": "Die Ketten stehen eng.", "entstehung": "Ruhiger Aufbau.", "kipp_moment": "", "gut": "Eng.",
+           "schlecht": "", "taktische_idee": "Mitte zu.", "markierungen": [{"typ": "kette", "spieler": [1, 2, 3, 4]}]}
 
 
-def test_no_scenes_message(tmp_path, make_video):
-    out = _run(tmp_path, make_video(tmp_path / "v.mp4", [pitch_frame()] * 10), FakeDetector(), keypoint_fn=kp_none)
-    assert "Keine passenden Szenen gefunden" in (out / "szenen" / "uebersicht.txt").read_text(encoding="utf-8")
+def _fake_claude(monkeypatch, answer):
+    import kicksight.analyst as an
+
+    monkeypatch.setattr(an, "find_claude", lambda: "claude")
+    monkeypatch.setattr(an, "analyse", lambda pkg, claude, timeout=300: answer)
+
+
+def test_scenes_rendered(tmp_path, make_video, monkeypatch):
+    _fake_claude(monkeypatch, ANALYSE)
+    v = make_video(tmp_path / "spiel.mp4", [match_frame()] * (6 * 25), fps=25)
+    out = _run(tmp_path, v, MatchDetector(), keypoint_fn=kp_big, team_classifier=TeamClassifier(warmup_samples=20),
+               publish_cloud=False)
+    names = sorted(p.name for p in (out / "szenen").iterdir())
+    assert any(n.startswith("01_team-rot-kompakter-block") and n.endswith(".mp4") for n in names), names
+    assert any(n.endswith(".txt") and n != "uebersicht.txt" for n in names)
+    assert "TEAM ROT – KOMPAKTER BLOCK" in (out / "szenen" / "uebersicht.txt").read_text(encoding="utf-8")
+    assert (out / "daten" / "analysen.json").is_file()
+
+
+def test_irrelevant_scenes_skipped(tmp_path, make_video, monkeypatch):
+    _fake_claude(monkeypatch, dict(ANALYSE, relevant=False))
+    v = make_video(tmp_path / "spiel.mp4", [match_frame()] * (6 * 25), fps=25)
+    out = _run(tmp_path, v, MatchDetector(), keypoint_fn=kp_big, publish_cloud=False)
+    assert "Keine aussagekräftigen Szenen" in (out / "szenen" / "uebersicht.txt").read_text(encoding="utf-8")
+
+
+def test_without_claude_hint(tmp_path, make_video, monkeypatch):
+    import kicksight.analyst as an
+
+    monkeypatch.setattr(an, "find_claude", lambda: None)
+    out = _run(tmp_path, make_video(tmp_path / "v.mp4", [pitch_frame()] * 10), FakeDetector(), keypoint_fn=kp_none,
+               publish_cloud=False)
+    assert "Claude Code ist nicht installiert" in (out / "szenen" / "uebersicht.txt").read_text(encoding="utf-8")
+
+
+def test_onedrive_publish(tmp_path, make_video, monkeypatch):
+    _fake_claude(monkeypatch, ANALYSE)
+    monkeypatch.setenv("OneDrive", str(tmp_path / "od"))
+    (tmp_path / "od").mkdir()
+    v = make_video(tmp_path / "spiel.mp4", [match_frame()] * (6 * 25), fps=25)
+    _run(tmp_path, v, MatchDetector(), keypoint_fn=kp_big, team_classifier=TeamClassifier(warmup_samples=20))
+    assert list((tmp_path / "od" / "Kicksight" / "spiel").glob("*.mp4"))

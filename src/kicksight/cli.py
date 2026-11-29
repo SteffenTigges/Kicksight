@@ -21,6 +21,8 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("--weights", default="football-player-detection.pt",
                    help="Erkennungsmodell (Standard: Fußball-Modell, lädt sich automatisch)")
     a.add_argument("--device", default=None, help="z. B. 'cuda:0' oder 'cpu' (Standard: automatisch)")
+    a.add_argument("--kein-onedrive", action="store_true",
+                   help="Szenen nicht automatisch nach OneDrive kopieren")
     a.add_argument("--debug", action="store_true",
                    help="Kontrollvideo mit allen Markierungen + debug.zip zum Zurückschicken erzeugen")
     return p
@@ -42,6 +44,7 @@ def main(argv: list[str] | None = None) -> int:
             weights=args.weights,
             device=args.device,
             debug=args.debug,
+            publish_cloud=not args.kein_onedrive,
         )
     except KicksightError as e:
         print(f"Fehler: {e}", file=sys.stderr)

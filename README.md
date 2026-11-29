@@ -4,7 +4,7 @@ Automatische Videoanalyse von Fußball-Highlights. Du gibst einen YouTube-Link o
 Videodatei ein und bekommst ein Video zurück, in dem die Spieler in ihren Teamfarben eingekreist
 sind und der Ball markiert ist. Läuft komplett kostenlos auf deinem PC mit Nvidia-Grafikkarte.
 
-> **Stand: Stufe 3a (erste Schlüsselszenen).** Taktikkarte, Abwehrketten, Pässe, „bessere Option“,
+> **Stand: Stufe 3b (Claude als Analyst).** Taktikkarte, Abwehrketten, Pässe, „bessere Option“,
 > Tor-Detektor, PDF-Bericht und QR-Code fürs Handy folgen in den nächsten Stufen
 > (siehe `docs/superpowers/specs/2026-11-29-kicksight-design.md`).
 
@@ -83,7 +83,7 @@ Alles landet im Ordner `output\<Videoname>\`:
 
 | Datei | Inhalt |
 |---|---|
-| `szenen\` | **Schlüsselszenen** als Clips (`.mp4`) und Standbilder (`.jpg`), dazu `uebersicht.txt` |
+| `szenen\` | **Schlüsselszenen** als Clips (`.mp4`), Standbilder (`.jpg`) und Analysetexte (`.txt`) |
 | `analyse.mp4` | Das ganze Video ohne Markierungen |
 | `daten\tracks.json` | Rohdaten pro Frame: Spieler, Teams, Positionen in Metern |
 | `debug\…`, `debug.zip` | nur mit `--debug` |
@@ -98,17 +98,51 @@ USB-Kabel oder Telegram. Bei WhatsApp als **Dokument** senden, sonst leidet die 
 Bei Nahaufnahmen, Jubelszenen und Publikum zeichnet das Programm bewusst nichts ein, weil dort
 kaum Spielfeld zu sehen ist.
 
+## Claude Code einrichten (einmalig)
+
+Die fußballerische Bewertung der Szenen übernimmt **Claude** über dein Claude-Pro-Abo.
+Dafür muss Claude Code einmal auf dem PC installiert werden:
+
+1. **PowerShell** öffnen und eingeben:
+   ```powershell
+   irm https://claude.ai/install.ps1 | iex
+   ```
+2. PowerShell **schließen und neu öffnen**, dann eingeben:
+   ```powershell
+   claude
+   ```
+3. Den Anweisungen folgen und mit deinem **Claude-Pro-Konto anmelden**. Danach mit `/exit` beenden.
+
+Fertig – Kicksight findet Claude Code ab jetzt von selbst.
+
 ## Schlüsselszenen
 
-Das Programm sucht Momente, in denen ein Team **gegen den Ball** steht und dabei
+Kicksight zerlegt das Video in einzelne Szenen (zusammenhängende Kameraeinstellungen) und gibt die
+gefährlichsten an Claude. Claude analysiert sie wie ein Spielanalyst:
 
-- **kompakt** ist (Abwehr und Mittelfeld höchstens 10 m auseinander), oder
-- eine **Lücke** lässt (mehr als 15 m zwischen den Ketten oder mehr als 14 m zwischen zwei Abwehrspielern).
+- In welcher **Spielphase** sind wir (Spielaufbau, Verteidigung, Konter, Umschalten, Standard)?
+- Wie ist der Angriff **entstanden**, welcher **Tortyp** (Konter, Steilpass, Flanke, Rückpass …)?
+- In welchem **Moment kippt** die Situation? Druck auf den Ball, Absicherung, offene Räume?
+- Was war **gut**, was **schlecht**, welche **taktische Idee** steckt dahinter?
 
-Jeder Clip läuft normal an, wird langsamer, friert dann ein und zeigt die Markierungen: Kreise unter
-den Spielern, Linien für Abwehr- und Mittelfeldkette, Abstände in Metern und die Fläche dazwischen
-(bei Lücken rot, mit Pfeil auf den freien Gegenspieler). Die Teams heißen nach ihrer Trikotfarbe
-(„Team Rot“). Weitere Szenentypen (Pressing, Konter, Spielaufbau, Tore …) folgen.
+Die bis zu 8 wichtigsten Szenen landen in `szenen\`:
+
+| Datei | Inhalt |
+|---|---|
+| `01_team-dunkel-konter-zum-0-1_01m30s.mp4` | Clip: läuft an, Zeitlupe, Freeze mit Markierungen, läuft weiter |
+| `….jpg` | Das markierte Standbild |
+| `….txt` | Die ganze Analyse zum Nachlesen |
+| `uebersicht.txt` | Alle Szenen auf einen Blick |
+
+Pro Video kostet das ca. 10–12 Anfragen von deinem Claude-Pro-Kontingent. Ist es aufgebraucht, läuft
+die Analyse trotzdem durch – nur ohne (weitere) Szenen.
+
+## Auf dem Handy ansehen (OneDrive)
+
+Ist OneDrive auf dem PC eingerichtet, kopiert Kicksight die Szenen automatisch nach
+**`OneDrive\Kicksight\<Spiel>\`**. Auf dem Handy einfach die **OneDrive-App** öffnen (mit demselben
+Microsoft-Konto angemeldet) → Ordner **Kicksight**. Nichts muss verschickt werden.
+Abschalten: `--kein-onedrive`.
 
 ## Probleme?
 
