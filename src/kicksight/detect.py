@@ -33,6 +33,20 @@ def _cuda_available() -> bool:
         return False
 
 
+def precision_kwargs(fast: bool) -> dict:
+    """Schnellmodus (FP16) passend zur installierten Ultralytics-Version: neu `quantize=16`, alt `half=True`."""
+    if not fast:
+        return {}
+    try:
+        from ultralytics.cfg import DEFAULT_CFG_DICT
+
+        if "quantize" in DEFAULT_CFG_DICT:
+            return {"quantize": 16}
+    except Exception:
+        pass
+    return {"half": True}
+
+
 def _np(x) -> np.ndarray:
     if x is None:
         return None
@@ -63,14 +77,15 @@ class YoloDetector:
         self.conf = conf
         self.ball_conf = ball_conf
         self.imgsz = imgsz
-        self.half = _cuda_available() and device != "cpu"  # halbe Genauigkeit: deutlich schneller auf der GPU
+        # halbe Genauigkeit: deutlich schneller auf der GPU
+        self.precision = precision_kwargs(_cuda_available() and device != "cpu")
         names = {int(k): str(v).lower() for k, v in dict(self.model.names).items()}
         self.roles = {i: ROLE_BY_NAME[n] for i, n in names.items() if n in ROLE_BY_NAME}
         self.player_classes = sorted(self.roles)
         self.ball_classes = sorted(i for i, n in names.items() if n in BALL_NAMES)
 
     def _common(self) -> dict:
-        kw = dict(imgsz=self.imgsz, verbose=False, half=self.half)
+        kw = dict(imgsz=self.imgsz, verbose=False, **self.precision)
         if self.device:
             kw["device"] = self.device
         return kw

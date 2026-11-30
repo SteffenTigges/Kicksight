@@ -107,3 +107,14 @@ def test_load_detector_fallback(monkeypatch, capsys):
     d = detect.load_detector()
     assert d.model.weights == "yolo11m.pt"
     assert "Fußball-Modell nicht verfügbar" in capsys.readouterr().err
+
+
+def test_precision_kwargs_new_and_old(monkeypatch):
+    from kicksight.detect import precision_kwargs
+
+    assert precision_kwargs(False) == {}
+    cfg_new = types.SimpleNamespace(DEFAULT_CFG_DICT={"quantize": None})
+    monkeypatch.setitem(sys.modules, "ultralytics.cfg", cfg_new)
+    assert precision_kwargs(True) == {"quantize": 16}
+    monkeypatch.setitem(sys.modules, "ultralytics.cfg", types.SimpleNamespace(DEFAULT_CFG_DICT={"half": False}))
+    assert precision_kwargs(True) == {"half": True}
