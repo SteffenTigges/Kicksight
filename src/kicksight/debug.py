@@ -62,9 +62,10 @@ class DebugOutput:
             z.write(self.dir / "log.txt", "debug/log.txt")
             for p in sorted(self.stills.glob("*.jpg")):
                 z.write(p, f"debug/stills/{p.name}")
-            for p in sorted((self.result_dir / "szenen").glob("*.jpg")) + \
-                    sorted((self.result_dir / "szenen").glob("*.txt")):
+            for p in sorted((self.result_dir / "szenen").glob("*.jpg")):
                 z.write(p, f"szenen/{p.name}")
+            for p in sorted((self.result_dir / "szenen" / "texte").glob("*.txt")):
+                z.write(p, f"szenen/texte/{p.name}")
             analysen = self.result_dir / "daten" / "analysen.json"
             if analysen.is_file():
                 z.write(analysen, "daten/analysen.json")

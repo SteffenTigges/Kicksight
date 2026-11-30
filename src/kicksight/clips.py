@@ -13,9 +13,12 @@ PRE_S, SLOW_S, FREEZE_S, FADE_S, POST_S = 3.0, 1.0, 4.0, 0.4, 2.0
 CLIP_QUALITY = 5  # kleinere Dateien fürs Handy/OneDrive
 
 
-def render_clip(video: Path, fps: float, size: tuple[int, int], freeze_frame: int,
+def render_clip(video: Path, fps: float, freeze_frame: int,
                 annotate_fn: Callable[[np.ndarray], np.ndarray], out_path: Path,
-                min_start_s: float = 0.0) -> Path:
+                min_start_s: float = 0.0, frame_fn: Callable[[np.ndarray], np.ndarray] | None = None) -> Path:
+    """`annotate_fn` erzeugt das Freeze-Bild, `frame_fn` (optional) rahmt die laufenden Bilder.
+    Beide müssen Bilder derselben Größe liefern."""
+    frame_fn = frame_fn or (lambda img: img)
     t = freeze_frame / fps
     start = max(0.0, min_start_s, t - PRE_S - SLOW_S)
     k = int(round((t - start) * fps))  # Index des Freeze-Bilds im gelesenen Abschnitt
@@ -25,34 +28,58 @@ def render_clip(video: Path, fps: float, size: tuple[int, int], freeze_frame: in
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     full = None
-    # Bilder werden einzeln durchgereicht statt alle im Speicher gehalten (1080p: ~6 MB pro Bild)
-    with VideoWriter(out_path, fps, size, quality=CLIP_QUALITY) as wr:
+    wr = None
+    try:
         last = None
+        # Bilder werden einzeln durchgereicht statt alle im Speicher gehalten (1080p: ~6 MB pro Bild)
         for j, f in enumerate(read_range(video, start, t + POST_S + 1.0 / fps)):
             last = f
-            if j < slow_from:
-                wr.write(f)
-            elif j < k:  # Zeitlupe: jedes Bild doppelt
-                wr.write(f)
-                wr.write(f)
-            elif j == k:
-                full = _freeze(wr, f, annotate_fn, n_freeze, n_fade)
-            elif j <= k + n_post:
-                wr.write(f)
-            else:
+            if j > k + n_post:
                 break
+            if j == k:
+                full = annotate_fn(f)
+                wr = wr or VideoWriter(out_path, fps, (full.shape[1], full.shape[0]), quality=CLIP_QUALITY)
+                _freeze(wr, full, frame_fn(f), n_freeze, n_fade)
+                continue
+            g = frame_fn(f)
+            wr = wr or VideoWriter(out_path, fps, (g.shape[1], g.shape[0]), quality=CLIP_QUALITY)
+            wr.write(g)
+            if slow_from <= j < k:  # Zeitlupe: jedes Bild doppelt
+                wr.write(g)
         if full is None:  # Video endet vor dem Freeze-Bild → letztes Bild einfrieren
             if last is None:
                 raise ValueError("Szene liegt außerhalb des Videos")
-            full = _freeze(wr, last, annotate_fn, n_freeze, n_fade)
+            full = annotate_fn(last)
+            wr = wr or VideoWriter(out_path, fps, (full.shape[1], full.shape[0]), quality=CLIP_QUALITY)
+            _freeze(wr, full, frame_fn(last), n_freeze, n_fade)
+    finally:
+        if wr is not None:
+            wr.close()
     # imencode + write_bytes statt imwrite: funktioniert unter Windows auch mit Umlauten im Pfad
     out_path.with_suffix(".jpg").write_bytes(cv2.imencode(".jpg", full, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes())
     return out_path
 
 
-def _freeze(wr, img, annotate_fn, n_freeze, n_fade):
-    full = annotate_fn(img)
+def _freeze(wr, full, plain, n_freeze, n_fade):
     for j in range(n_freeze):
         a = min(1.0, (j + 1) / n_fade)
-        wr.write(full if a >= 1 else cv2.addWeighted(full, a, img, 1 - a, 0))
-    return full
+        wr.write(full if a >= 1 else cv2.addWeighted(full, a, plain, 1 - a, 0))
+
+
+def combine_clips(clips: list[tuple[Path, np.ndarray]], out_path: Path, fps: float,
+                  intro: np.ndarray | None = None, card_s: float = 2.5) -> Path:
+    """Gesamtvideo: optionale Intro-Tafel, dann je Szene Titelkarte + Clip."""
+    from .video import read_frames
+
+    size = (clips[0][1].shape[1], clips[0][1].shape[0])
+    with VideoWriter(out_path, fps, size, quality=CLIP_QUALITY) as wr:
+        if intro is not None:
+            for _ in range(int(round(3.0 * fps))):
+                wr.write(intro)
+        for clip, card in clips:
+            for _ in range(int(round(card_s * fps))):
+                wr.write(card)
+            for _, f in read_frames(clip):
+                if (f.shape[1], f.shape[0]) == size:
+                    wr.write(f)
+    return out_path

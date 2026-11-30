@@ -74,7 +74,24 @@ def _trail(track_id: int, freeze_idx: int, data: dict, Hinv: np.ndarray) -> list
     return [tuple(p) for p in to_pitch(Hinv, pts).astype(int)]
 
 
-def render_analysis(img: np.ndarray, frame: dict, analysis: dict, numbers: dict[int, int], data: dict) -> np.ndarray:
+NUM_GLYPHS = "①②③④⑤⑥⑦⑧⑨"
+
+
+def _badge(img, n: int, center, size, color):
+    """Kleine Nummer im Kreis statt Text im Bild – die Erklärung steht in der Legende unter dem Bild."""
+    cx = int(min(max(size, center[0]), img.shape[1] - size))
+    cy = int(min(max(size, center[1]), img.shape[0] - size))
+    r = int(size * 0.75)
+    cv2.circle(img, (cx, cy), r, color, -1, cv2.LINE_AA)
+    cv2.circle(img, (cx, cy), r, BLACK, 2, cv2.LINE_AA)
+    tw, th = text_size(str(n), size)
+    txt = BLACK if sum(color) > 500 else WHITE
+    return draw_text(img, str(n), (cx - tw // 2, cy - th // 2 - size // 5), size, txt)
+
+
+def render_analysis(img: np.ndarray, frame: dict, analysis: dict, numbers: dict[int, int],
+                    data: dict) -> tuple[np.ndarray, list[str]]:
+    """Zeichnet Claudes Markierungen. Gibt (Bild, Legende) zurück – Texte stehen NICHT im Bild."""
     out = img.copy()
     h, w = out.shape[:2]
     by_tid = {d.get("track_id"): d for d in frame["detections"] if d["cls"] == "player"}
@@ -83,7 +100,8 @@ def render_analysis(img: np.ndarray, frame: dict, analysis: dict, numbers: dict[
     Hinv = np.linalg.inv(H) if H is not None else None
     thick = max(3, h // 270)
     size = max(16, h // 42)
-    labels: list[tuple[str, tuple[float, float], tuple[int, int, int]]] = []
+    labels: list[tuple[str, tuple[float, float], tuple[int, int, int]]] = []  # → nummerierte Legende
+    tags: list[tuple[str, tuple[float, float], tuple[int, int, int]]] = []  # kurze Messwerte („24 m“)
 
     for m in analysis.get("markierungen", []):
         typ = m.get("typ")
@@ -146,18 +164,18 @@ def render_analysis(img: np.ndarray, frame: dict, analysis: dict, numbers: dict[
                 for p in (a, b):
                     cv2.circle(out, p, thick + 1, c, -1, cv2.LINE_AA)
                 dist = float(np.hypot(da["pitch"][0] - db["pitch"][0], da["pitch"][1] - db["pitch"][1]))
-                lab = f"{dist:.0f} m" + (f" – {text}" if text else "")
-                labels.append((lab, ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), c))
+                mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+                tags.append((f"{dist:.0f} m", mid, c))
+                labels.append((text, (mid[0], mid[1] - size * 1.4), c))
 
-    for text, pos, c in labels:  # Beschriftungen zuletzt, damit nichts darüber gezeichnet wird
-        out = _label(out, text, pos, size, color=BLACK if sum(c) > 500 else WHITE, bg=c)
-
-    hsize = max(20, h // 24)
-    if analysis.get("titel"):
-        out = draw_text(out, analysis["titel"], (hsize, hsize), hsize, WHITE, bg=BLACK)
-    if analysis.get("bildtext"):
-        bs = max(16, h // 36)
-        tw, th = text_size(analysis["bildtext"], bs)
-        x = max(bs, (w - tw) // 2)
-        out = draw_text(out, analysis["bildtext"], (x, h - th - bs * 2), bs, WHITE, bg=BLACK)
-    return out
+    tag_size = max(14, h // 55)
+    for text, pos, c in tags:
+        out = _label(out, text, pos, tag_size, color=BLACK if sum(c) > 500 else WHITE, bg=c)
+    legend = []
+    for text, pos, c in labels:  # zuletzt, damit nichts darüber gezeichnet wird
+        if not text:
+            continue
+        n = len(legend) + 1
+        out = _badge(out, n, pos, size, c)
+        legend.append(f"{NUM_GLYPHS[n - 1] if n <= len(NUM_GLYPHS) else n} {text}")
+    return out, legend

@@ -25,7 +25,7 @@ IMG = np.full((500, 800, 3), 60, np.uint8)
 
 
 def run(marks, f=None):
-    return render_analysis(IMG, f or DATA["frames"][-1], {"titel": "", "bildtext": "", "markierungen": marks}, NUM, DATA)
+    return render_analysis(IMG, f or DATA["frames"][-1], {"titel": "", "bildtext": "", "markierungen": marks}, NUM, DATA)[0]
 
 
 def changed(out):
@@ -52,8 +52,26 @@ def test_without_homography_skips_metric():
     assert not changed(out)
 
 
-def test_titles_and_input_untouched():
+def test_labels_become_legend_not_text():
     before = IMG.copy()
-    out = render_analysis(IMG, DATA["frames"][-1], {"titel": "TEAM ROT – KONTER", "bildtext": "Lücke hinter der Kette",
-                                                    "markierungen": []}, NUM, DATA)
+    out, legend = render_analysis(IMG, DATA["frames"][-1], {"titel": "TEAM ROT – KONTER", "bildtext": "Lücke",
+                                  "markierungen": [{"typ": "kreis", "spieler": [1], "beschriftung": "frei!"},
+                                                   {"typ": "abstand", "spieler": [1, 2], "beschriftung": "zu weit"}]},
+                                  NUM, DATA)
+    assert legend == ["① frei!", "② zu weit"]
     assert changed(out) and np.array_equal(IMG, before)
+
+
+def test_no_title_in_picture():
+    out, legend = render_analysis(IMG, DATA["frames"][-1], {"titel": "TEAM ROT", "bildtext": "Text", "markierungen": []},
+                                  NUM, DATA)
+    assert np.array_equal(out, IMG) and legend == []
+
+
+def test_compose_bars_keep_picture():
+    from kicksight.layout import bar_heights, compose
+
+    out = compose(IMG, "TEAM ROT – KONTER", "Bildtext unten", ["① frei!"], label="1")
+    top, bottom = bar_heights(IMG.shape[0])
+    assert out.shape == (IMG.shape[0] + top + bottom, IMG.shape[1], 3)
+    assert np.array_equal(out[top:top + IMG.shape[0]], IMG)  # Spielbild unverändert, Text nur in den Balken

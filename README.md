@@ -129,10 +129,14 @@ Die bis zu 8 wichtigsten Szenen landen in `szenen\`:
 
 | Datei | Inhalt |
 |---|---|
-| `01_team-dunkel-konter-zum-0-1_01m30s.mp4` | Clip: läuft an, Zeitlupe, Freeze mit Markierungen, läuft weiter |
-| `….jpg` | Das markierte Standbild |
-| `….txt` | Die ganze Analyse zum Nachlesen |
-| `uebersicht.txt` | Alle Szenen auf einen Blick |
+| `00_gesamtanalyse.mp4` | **Alle Szenen hintereinander** in einem Video, mit Titelkarte vor jeder Szene |
+| `00_analyse.pdf` | Die ganze Analyse zum Lesen (Übersicht + eine Seite pro Szene) |
+| `01_team-dunkel-konter-zum-0-1_01m34s.mp4` | Einzelne Szene: läuft an, Zeitlupe, Freeze mit Markierungen, läuft weiter |
+| `….jpg` | Das markierte Standbild der Szene |
+| `texte\…` | Analysetexte als Textdateien (bleiben nur am PC) |
+
+Im Spielbild selbst stehen keine Texte: Überschrift und Erklärung stehen im dunklen Balken über und
+unter dem Bild. Markierungen mit Hinweis tragen eine kleine Nummer (①, ②, …), die unten erklärt wird.
 
 Pro Video kostet das ca. 10–12 Anfragen von deinem Claude-Pro-Kontingent. Ist es aufgebraucht, läuft
 die Analyse trotzdem durch – nur ohne (weitere) Szenen.

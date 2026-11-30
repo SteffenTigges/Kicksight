@@ -279,8 +279,10 @@ def test_scenes_rendered(tmp_path, make_video, monkeypatch):
                publish_cloud=False)
     names = sorted(p.name for p in (out / "szenen").iterdir())
     assert any(n.startswith("01_team-rot-kompakter-block") and n.endswith(".mp4") for n in names), names
-    assert any(n.endswith(".txt") and n != "uebersicht.txt" for n in names)
-    assert "TEAM ROT – KOMPAKTER BLOCK" in (out / "szenen" / "uebersicht.txt").read_text(encoding="utf-8")
+    assert not any(n.endswith(".txt") for n in names)  # Texte liegen im Unterordner
+    assert len(list((out / "szenen" / "texte").glob("01_*.txt"))) == 1
+    assert (out / "szenen" / "00_gesamtanalyse.mp4").is_file()
+    assert "TEAM ROT – KOMPAKTER BLOCK" in (out / "szenen" / "texte" / "uebersicht.txt").read_text(encoding="utf-8")
     assert (out / "daten" / "analysen.json").is_file()
     assert (out / "szenen" / "00_analyse.pdf").read_bytes().startswith(b"%PDF")
 
@@ -289,7 +291,7 @@ def test_irrelevant_scenes_skipped(tmp_path, make_video, monkeypatch):
     _fake_claude(monkeypatch, dict(ANALYSE, relevant=False))
     v = make_video(tmp_path / "spiel.mp4", [match_frame()] * (6 * 25), fps=25)
     out = _run(tmp_path, v, MatchDetector(), keypoint_fn=kp_big, publish_cloud=False)
-    assert "Keine aussagekräftigen Szenen" in (out / "szenen" / "uebersicht.txt").read_text(encoding="utf-8")
+    assert "Keine aussagekräftigen Szenen" in (out / "szenen" / "texte" / "uebersicht.txt").read_text(encoding="utf-8")
 
 
 def test_without_claude_hint(tmp_path, make_video, monkeypatch):
@@ -298,7 +300,7 @@ def test_without_claude_hint(tmp_path, make_video, monkeypatch):
     monkeypatch.setattr(an, "find_claude", lambda: None)
     out = _run(tmp_path, make_video(tmp_path / "v.mp4", [pitch_frame()] * 10), FakeDetector(), keypoint_fn=kp_none,
                publish_cloud=False)
-    assert "Claude Code ist nicht installiert" in (out / "szenen" / "uebersicht.txt").read_text(encoding="utf-8")
+    assert "Claude Code ist nicht installiert" in (out / "szenen" / "texte" / "uebersicht.txt").read_text(encoding="utf-8")
 
 
 def test_onedrive_publish(tmp_path, make_video, monkeypatch):
@@ -327,4 +329,4 @@ def test_repeated_failure_aborts_with_note(tmp_path, make_video, monkeypatch):
     out = _run(tmp_path, make_video(tmp_path / "s.mp4", frames, fps=25), MatchDetector(), keypoint_fn=kp_big,
                publish_cloud=False)
     assert len(calls) == 3
-    assert "dreimal denselben Fehler" in (out / "szenen" / "uebersicht.txt").read_text(encoding="utf-8")
+    assert "dreimal denselben Fehler" in (out / "szenen" / "texte" / "uebersicht.txt").read_text(encoding="utf-8")

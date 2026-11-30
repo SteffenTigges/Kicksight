@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import shutil
 import sys
+
+import cv2
 from dataclasses import asdict
 from pathlib import Path
 
@@ -59,7 +61,8 @@ def _scene_text(a: dict, t: float) -> str:
 def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[Path]:
     """Sequenzen → Analyse-Pakete → Claude → Clips, Bilder und Texte in `szenen/`."""
     from .analyst import AnalysisFailed, QuotaError, analyse, find_claude
-    from .clips import render_clip
+    from .clips import combine_clips, render_clip
+    from .layout import compose, title_card
     from .drawing import render_analysis
     from .package import build_package
     from .sequences import find_sequences, pick_for_analysis
@@ -68,15 +71,16 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
     if out_dir.exists():  # alte Szenen eines früheren Laufs entfernen
         shutil.rmtree(out_dir)
     out_dir.mkdir()
+    text_dir = out_dir / "texte"  # Textdateien getrennt von Videos/Bildern
+    text_dir.mkdir()
     header = "Schlüsselszenen (Zeit = Stelle im Video)\n\n"
     claude = find_claude()
     if not claude:
         print(NO_CLAUDE, file=sys.stderr)
-        (out_dir / "uebersicht.txt").write_text(header + NO_CLAUDE + "\n", encoding="utf-8")
+        (text_dir / "uebersicht.txt").write_text(header + NO_CLAUDE + "\n", encoding="utf-8")
         return []
 
     fps = float(data["video"]["fps"])
-    size = (data["video"]["width"], data["video"]["height"])
     by = {f["index"]: f for f in data["frames"]}
     seqs = pick_for_analysis(find_sequences(data))
     results, notes, fails = [], [], []
@@ -123,12 +127,18 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
         slug = _safe(a["titel"].lower())[:45] or "szene"
         path = out_dir / f"{n:02d}_{slug}_{int(t // 60):02d}m{int(t % 60):02d}s.mp4"
         try:
-            render_clip(video, fps, size, freeze, lambda img, f=frame, a=a, nb=numbers: render_analysis(img, f, a, nb, data),
-                        path, min_start_s=seq.start_frame / fps)
+            def annotate(img, f=frame, a=a, nb=numbers, n=n):
+                marked, legend = render_analysis(img, f, a, nb, data)
+                return compose(marked, a["titel"], a.get("bildtext", ""), legend, label=str(n))
+
+            def plain(img, a=a, n=n):
+                return compose(img, a["titel"], label=str(n))
+
+            render_clip(video, fps, freeze, annotate, path, min_start_s=seq.start_frame / fps, frame_fn=plain)
         except Exception as e:  # einzelne kaputte Szene darf die Analyse nicht abbrechen
             log(f"Szene {n} übersprungen: {e!r}")
             continue
-        path.with_suffix(".txt").write_text(_scene_text(a, t), encoding="utf-8")
+        (text_dir / path.with_suffix(".txt").name).write_text(_scene_text(a, t), encoding="utf-8")
         paths.append(path)
         rendered.append((path.with_suffix(".jpg"), a, t))
         lines.append(f"{n:02d}  {int(t // 60):02d}:{int(t % 60):02d}  {a['titel']}\n    {a.get('bildtext', '')}")
@@ -138,10 +148,22 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
         make_pdf(rendered, out_dir / "00_analyse.pdf", video.stem, notes)
     except Exception as e:  # Bericht ist Zugabe – Szenen bleiben auch ohne PDF
         log(f"PDF-Bericht fehlgeschlagen: {e!r}")
+    if paths:
+        print("Erstelle Gesamtvideo mit allen Szenen …", file=sys.stderr, flush=True)
+        try:
+            first = cv2.imread(str(paths[0].with_suffix(".jpg")))
+            csize = (first.shape[1], first.shape[0])
+            cards = [(pp, title_card(csize, f"Szene {i}  ·  {int(tt // 60):02d}:{int(tt % 60):02d}", aa["titel"],
+                                     aa.get("bildtext", "")))
+                     for i, (pp, (_, aa, tt)) in enumerate(zip(paths, rendered), start=1)]
+            intro = title_card(csize, "KICKSIGHT – SPIELANALYSE", video.stem, f"{len(paths)} Schlüsselszenen")
+            combine_clips(cards, out_dir / "00_gesamtanalyse.mp4", fps, intro)
+        except Exception as e:  # Gesamtvideo ist Zugabe
+            log(f"Gesamtvideo fehlgeschlagen: {e!r}")
     text = "\n\n".join(lines) if lines else "Keine aussagekräftigen Szenen gefunden."
     if notes:
         text += "\n\n" + "\n".join(notes)
-    (out_dir / "uebersicht.txt").write_text(header + text + "\n", encoding="utf-8")
+    (text_dir / "uebersicht.txt").write_text(header + text + "\n", encoding="utf-8")
     return paths
 
 
