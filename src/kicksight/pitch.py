@@ -44,9 +44,12 @@ def yolo_keypoints(weights: Path, device: str | None = None) -> KeypointFn:
     from ultralytics import YOLO
 
     model = YOLO(str(weights))
+    from .detect import _cuda_available
+
+    half = _cuda_available() and device != "cpu"
 
     def fn(frame: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        kw = dict(verbose=False, conf=0.3)
+        kw = dict(verbose=False, conf=0.3, half=half)
         if device:
             kw["device"] = device
         res = model.predict(frame, **kw)[0]

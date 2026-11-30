@@ -54,6 +54,7 @@ def _no_real_claude_or_cloud(monkeypatch):
 
 
 def _run(tmp_path, video, det, **kw):
+    kw.setdefault("analysis_fps", 25.0)  # Testvideos haben 25 fps → jedes Bild auswerten
     return run_analysis(str(video), out_dir=tmp_path / "out", detector=det, cache_dir=tmp_path / "cache", **kw)
 
 
@@ -61,8 +62,7 @@ def test_end_to_end_umlaut_path(tmp_path, make_video):
     v = make_video(tmp_path / "Bayern – Dortmund Höhepunkte.mp4", [pitch_frame()] * 40)
     out = _run(tmp_path, v, FakeDetector(), team_classifier=TeamClassifier(warmup_samples=20))
     assert out.name == "Bayern – Dortmund Höhepunkte"
-    info = probe(out / "analyse.mp4")
-    assert info.frame_count == 40 and info.width % 2 == 0 and info.height % 2 == 0
+    assert not (out / "analyse.mp4").exists()  # Gesamtvideo wird nicht mehr neu gespeichert (spart Zeit)
     data = json.loads((out / "daten" / "tracks.json").read_text(encoding="utf-8"))
     assert len(data["frames"]) == 40
     last = {d["track_id"]: d["team"] for d in data["frames"][-1]["detections"] if d["cls"] == "player"}
@@ -82,7 +82,7 @@ def test_closeup_frames_untouched(tmp_path, make_video):
 def test_no_detections_still_outputs(tmp_path, make_video):
     v = make_video(tmp_path / "leer.mp4", [pitch_frame()] * 10)
     out = _run(tmp_path, v, FakeDetector(empty=True))
-    assert (out / "analyse.mp4").is_file() and (out / "daten" / "tracks.json").is_file()
+    assert (out / "daten" / "tracks.json").is_file() and (out / "szenen" / "texte" / "uebersicht.txt").is_file()
 
 
 def test_cut_resets_detector(tmp_path, make_video):
@@ -136,14 +136,6 @@ def _load(out):
     return json.loads((out / "daten" / "tracks.json").read_text(encoding="utf-8"))
 
 
-def test_main_video_has_no_overlays(tmp_path, make_video):
-    src = make_video(tmp_path / "v.mp4", [pitch_frame()] * 30)
-    out = _run(tmp_path, src, FakeDetector(), keypoint_fn=kp_good)
-    orig = [f for _, f in read_frames(src)][20].astype(int)
-    res = [f for _, f in read_frames(out / "analyse.mp4")][20].astype(int)
-    assert np.abs(orig - res).mean() < 3
-
-
 def test_pitch_positions_written(tmp_path, make_video):
     out = _run(tmp_path, make_video(tmp_path / "v.mp4", [pitch_frame()] * 20), FakeDetector(), keypoint_fn=kp_good)
     data = _load(out)
@@ -159,20 +151,30 @@ def test_no_calibration_ok(tmp_path, make_video):
     out = _run(tmp_path, make_video(tmp_path / "v.mp4", [pitch_frame()] * 10), FakeDetector(), keypoint_fn=kp_none)
     last = _load(out)["frames"][-1]
     assert last["calibrated"] is False and all(d["pitch"] is None for d in last["detections"])
-    assert (out / "analyse.mp4").is_file()
 
 
 def test_50fps_every_second_frame(tmp_path, make_video):
     det = FakeDetector()
     out = _run(tmp_path, make_video(tmp_path / "v.mp4", [pitch_frame()] * 40, fps=50), det)
     assert det.calls == 20
-    assert probe(out / "analyse.mp4").frame_count == 40
+    assert len(_load(out)["frames"]) == 20
+
+
+def test_default_analysis_rate_halves_work(tmp_path, make_video):
+    det = FakeDetector()
+    run_analysis(str(make_video(tmp_path / "v.mp4", [pitch_frame()] * 40, fps=50)), out_dir=tmp_path / "out",
+                 detector=det, cache_dir=tmp_path / "c", publish_cloud=False)
+    assert det.calls == 10  # 12,5 Analysebilder pro Sekunde
 
 
 def test_debug_flag(tmp_path, make_video):
     out = _run(tmp_path, make_video(tmp_path / "v.mp4", [pitch_frame()] * 10), FakeDetector(),
                keypoint_fn=kp_good, debug=True)
-    assert (out / "debug" / "analyse_debug.mp4").is_file() and (out / "debug.zip").is_file()
+    assert not (out / "debug" / "analyse_debug.mp4").exists() and (out / "debug.zip").is_file()
+    assert list((out / "debug" / "stills").glob("*.jpg"))
+    out2 = _run(tmp_path, make_video(tmp_path / "w.mp4", [pitch_frame()] * 10), FakeDetector(),
+                keypoint_fn=kp_good, debug=True, debug_video=True)
+    assert (out2 / "debug" / "analyse_debug.mp4").is_file()
 
 
 class RefDetector(FakeDetector):
@@ -328,5 +330,5 @@ def test_repeated_failure_aborts_with_note(tmp_path, make_video, monkeypatch):
         frames += [match_frame()] * (4 * 25) + [solid((128, 128, 128), 640, 360)] * 25
     out = _run(tmp_path, make_video(tmp_path / "s.mp4", frames, fps=25), MatchDetector(), keypoint_fn=kp_big,
                publish_cloud=False)
-    assert len(calls) == 3
+    assert 3 <= len(calls) <= 5  # parallel: bereits laufende Analysen dürfen noch fertig werden
     assert "dreimal denselben Fehler" in (out / "szenen" / "texte" / "uebersicht.txt").read_text(encoding="utf-8")

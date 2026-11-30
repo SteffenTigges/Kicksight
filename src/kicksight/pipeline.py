@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import shutil
 import sys
+import time
 
 import cv2
 from dataclasses import asdict
@@ -18,7 +19,7 @@ from .pitch import KeypointFn, PitchCalibrator, on_pitch, to_pitch
 from .shots import ShotTracker, is_wide_shot
 from .smooth import TrackSmoother
 from .teams import TeamClassifier, TrackTeamVoter, jersey_color
-from .video import VideoWriter, probe, read_frames
+from .video import probe, read_frames
 
 
 def _progress(i: int, total: int) -> None:
@@ -38,6 +39,7 @@ def _load_keypoints(device: str | None) -> KeypointFn | None:
 
 
 MAX_SCENES = 8
+PARALLEL_CLAUDE = 3
 NO_CLAUDE = ("Claude Code ist nicht installiert – Schlüsselszenen werden übersprungen.\n"
              "Anleitung: README, Abschnitt „Claude Code einrichten“.")
 
@@ -90,28 +92,49 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
             [{"von_s": s.start_frame / fps, "bis_s": s.end_frame / fps, "paket": str(p.name), "analyse": a}
              for s, p, a in results], ensure_ascii=False, indent=1), encoding="utf-8")
 
+    pkgs = []
     for i, seq in enumerate(seqs, start=1):
-        pkg = build_package(video, data, seq, result_dir / "daten" / "pakete" / f"{i:02d}")
-        print(f"Claude analysiert Szene {i}/{len(seqs)} …", file=sys.stderr, flush=True)
-        try:
-            a = analyse(pkg, claude)
-        except QuotaError as e:
-            msg = f"Claude nicht verfügbar (Kontingent aufgebraucht oder nicht angemeldet): {e}"
-            print(msg, file=sys.stderr)
-            log(msg)
-            notes.append("Hinweis: Nicht alle Szenen konnten analysiert werden (Claude-Kontingent/Anmeldung).")
-            break
-        except AnalysisFailed as e:
-            print(f"  Szene {i} nicht analysiert: {e}", file=sys.stderr)
-            log(f"Szene {i}: {e}")
-            fails.append(str(e))
-            if len(fails) >= 3 and len(set(fails[-3:])) == 1 and not results:
-                notes.append(f"Hinweis: Claude Code hat dreimal denselben Fehler gemeldet – abgebrochen: {e}")
-                print("Dreimal derselbe Fehler – breche die Claude-Analyse ab.", file=sys.stderr)
-                break
-            continue
-        results.append((seq, pkg, a))
-        save()
+        pkgs.append((seq, build_package(video, data, seq, result_dir / "daten" / "pakete" / f"{i:02d}")))
+
+    # Bis zu 3 Analysen gleichzeitig – spart viel Wartezeit
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    stop = False
+    done = 0
+    with ThreadPoolExecutor(max_workers=PARALLEL_CLAUDE) as pool:
+        futures = {pool.submit(analyse, pkg, claude): (i, seq, pkg) for i, (seq, pkg) in enumerate(pkgs, start=1)}
+        for fut in as_completed(futures):
+            i, seq, pkg = futures[fut]
+            done += 1
+            print(f"Claude-Analyse {done}/{len(pkgs)} fertig", file=sys.stderr, flush=True)
+            if stop:
+                continue
+            try:
+                a = fut.result()
+            except QuotaError as e:
+                msg = f"Claude nicht verfügbar (Kontingent aufgebraucht oder nicht angemeldet): {e}"
+                print(msg, file=sys.stderr)
+                log(msg)
+                notes.append("Hinweis: Nicht alle Szenen konnten analysiert werden (Claude-Kontingent/Anmeldung).")
+                stop = True
+                for f in futures:
+                    f.cancel()
+                continue
+            except AnalysisFailed as e:
+                print(f"  Szene {i} nicht analysiert: {e}", file=sys.stderr)
+                log(f"Szene {i}: {e}")
+                fails.append(str(e))
+                if len(fails) >= 3 and len(set(fails[-3:])) == 1 and not results:
+                    notes.append(f"Hinweis: Claude Code hat dreimal denselben Fehler gemeldet – abgebrochen: {e}")
+                    print("Dreimal derselbe Fehler – breche die Claude-Analyse ab.", file=sys.stderr)
+                    stop = True
+                    for f in futures:
+                        f.cancel()
+                continue
+            results.append((seq, pkg, a))
+            save()
+    results.sort(key=lambda r: r[0].start_frame)
+    save()
     save()
 
     chosen = sorted([r for r in results if r[2].get("relevant")],
@@ -197,8 +220,9 @@ def run_analysis(
     team_classifier: TeamClassifier | None = None,
     keypoint_fn: KeypointFn | None = None,
     debug: bool = False,
-    analysis_fps: float = 25.0,
+    analysis_fps: float = 12.5,
     publish_cloud: bool = True,
+    debug_video: bool = False,
 ) -> Path:
     video = fetch_video(source, Path(cache_dir))
     info = probe(video)
@@ -230,92 +254,91 @@ def run_analysis(
     teams = team_classifier or TeamClassifier()
     voter = TrackTeamVoter()
     frames: list[FrameResult] = []
-    dbg = DebugOutput(result_dir, info.fps, (info.width, info.height)) if debug else None
+    dbg = DebugOutput(result_dir, info.fps, (info.width, info.height), video=debug_video) if debug else None
+    t_start = time.time()
     if dbg:
         dbg.log(f"Quelle: {source}\nVideo: {asdict(info)}\nAnalyse jeden {step}. Frame")
 
     players, ball, calibrated = [], None, False
     wide_analysed = calibrated_count = 0
     try:
-        with VideoWriter(result_dir / "analyse.mp4", info.fps, (info.width, info.height)) as writer:
-            for i, frame in read_frames(video, max_seconds):
-                if i % 100 == 0:
-                    _progress(i, total)
-                writer.write(frame)  # Hauptvideo ohne Overlays (Markierungen kommen in Stufe 4)
-                shot_id, cut = shots.update(frame)
-                if cut:
-                    detector.reset()
-                    ball_smoother.reset()
-                    voter.reset()
-                    smoother.reset()
-                    if calibrator:
-                        calibrator.reset()
-                    players, ball, calibrated = [], None, False
-                    if dbg:
-                        dbg.log(f"{i / info.fps:7.1f}s  Schnitt → Szene {shot_id}")
+        for i, frame in read_frames(video, max_seconds):
+            if i % 100 == 0:
+                _progress(i, total)
+            shot_id, cut = shots.update(frame)
+            if cut:
+                detector.reset()
+                ball_smoother.reset()
+                voter.reset()
+                smoother.reset()
+                if calibrator:
+                    calibrator.reset()
+                players, ball, calibrated = [], None, False
+                if dbg:
+                    dbg.log(f"{i / info.fps:7.1f}s  Schnitt → Szene {shot_id}")
 
-                wide = is_wide_shot(frame)
-                if i % step != 0:
-                    if dbg:
-                        dbg.add(FrameResult(i, i / info.fps, shot_id, wide), frame, players if wide else [],
-                                ball if wide else None, calibrated)
-                    continue
+            wide = is_wide_shot(frame)
+            if i % step != 0:
+                if dbg and dbg.video:
+                    dbg.add(FrameResult(i, i / info.fps, shot_id, wide), frame, players if wide else [],
+                            ball if wide else None, calibrated)
+                continue
 
-                ai = i // step  # Index in Analyse-Frames (für Glättung/Lücken)
-                fr = FrameResult(i, i / info.fps, shot_id, wide)
-                if not wide:
-                    players, ball, calibrated = [], None, False
-                    if calibrator:
-                        calibrator.reset()  # Zoom ohne Schnitt: alte Kalibrierung passt nicht mehr
-                    frames.append(fr)
-                    if dbg:
-                        dbg.add(fr, frame, [], None, False)
-                    continue
-
-                wide_analysed += 1
-                dets = detector.detect(frame)
-                players = [d for d in dets if d.cls == "player"]
-                field_players = [d for d in players if d.role != "referee"]
-                colors = [jersey_color(frame, d.bbox) for d in field_players]
-                if not teams.fitted:
-                    for d, c in zip(field_players, colors):
-                        if c is not None and d.role != "goalkeeper":
-                            teams.add_sample(c)
-                    if teams.ready:
-                        teams.fit()
-                if teams.fitted:
-                    for d, c in zip(field_players, colors):
-                        if c is None:
-                            d.team = voter.current(d.track_id) if d.track_id is not None else None
-                            continue
-                        # Fußball-Modell erkennt Schiri/Torwart selbst → Feldspieler sind immer Team 0 oder 1
-                        team = teams.predict(c, allow_other=d.role is None)
-                        d.team = voter.vote(d.track_id, team) if d.track_id is not None else team
-                _assign_goalkeepers(field_players, voter)
-                for d in players:
-                    if d.role == "referee":
-                        d.team = TEAM_OTHER
-
-                players = smoother.apply(ai, players)
-                ball = ball_smoother.update(ai, dets)
-
-                H = calibrator.update(ai, frame) if calibrator else None
-                calibrated = H is not None
-                if calibrated:
-                    calibrated_count += 1
-                    # Ball: Unterkante der Box (Bodenpunkt), nicht die Mitte
-                    pts = [d.foot for d in players] + ([(ball.center[0], ball.bbox[3])] if ball is not None else [])
-                    if pts:
-                        for d, p in zip(players + ([ball] if ball is not None else []), to_pitch(H, pts)):
-                            d.pitch = (float(p[0]), float(p[1])) if on_pitch(p) else None
-
-                fr.calibrated = calibrated
-                if calibrated:
-                    fr.homography = [[round(float(v), 8) for v in row] for row in H]
-                fr.detections = players + ([ball] if ball is not None else [])
+            ai = i // step  # Index in Analyse-Frames (für Glättung/Lücken)
+            fr = FrameResult(i, i / info.fps, shot_id, wide)
+            if not wide:
+                players, ball, calibrated = [], None, False
+                if calibrator:
+                    calibrator.reset()  # Zoom ohne Schnitt: alte Kalibrierung passt nicht mehr
                 frames.append(fr)
                 if dbg:
-                    dbg.add(fr, frame, players, ball, calibrated)
+                    dbg.add(fr, frame, [], None, False)
+                continue
+
+            wide_analysed += 1
+            dets = detector.detect(frame)
+            players = [d for d in dets if d.cls == "player"]
+            field_players = [d for d in players if d.role != "referee"]
+            colors = [jersey_color(frame, d.bbox) for d in field_players]
+            if not teams.fitted:
+                for d, c in zip(field_players, colors):
+                    if c is not None and d.role != "goalkeeper":
+                        teams.add_sample(c)
+                if teams.ready:
+                    teams.fit()
+            if teams.fitted:
+                for d, c in zip(field_players, colors):
+                    if c is None:
+                        d.team = voter.current(d.track_id) if d.track_id is not None else None
+                        continue
+                    # Fußball-Modell erkennt Schiri/Torwart selbst → Feldspieler sind immer Team 0 oder 1
+                    team = teams.predict(c, allow_other=d.role is None)
+                    d.team = voter.vote(d.track_id, team) if d.track_id is not None else team
+            _assign_goalkeepers(field_players, voter)
+            for d in players:
+                if d.role == "referee":
+                    d.team = TEAM_OTHER
+
+            players = smoother.apply(ai, players)
+            ball = ball_smoother.update(ai, dets)
+
+            H = calibrator.update(ai, frame) if calibrator else None
+            calibrated = H is not None
+            if calibrated:
+                calibrated_count += 1
+                # Ball: Unterkante der Box (Bodenpunkt), nicht die Mitte
+                pts = [d.foot for d in players] + ([(ball.center[0], ball.bbox[3])] if ball is not None else [])
+                if pts:
+                    for d, p in zip(players + ([ball] if ball is not None else []), to_pitch(H, pts)):
+                        d.pitch = (float(p[0]), float(p[1])) if on_pitch(p) else None
+
+            fr.calibrated = calibrated
+            if calibrated:
+                fr.homography = [[round(float(v), 8) for v in row] for row in H]
+            fr.detections = players + ([ball] if ball is not None else [])
+            frames.append(fr)
+            if dbg:
+                dbg.add(fr, frame, players, ball, calibrated)
 
     except BaseException as e:
         # Debug-Ausgaben trotzdem abschließen – genau dieser Lauf soll zurückgeschickt werden
@@ -341,6 +364,7 @@ def run_analysis(
             "frames": [f.to_dict() for f in frames]}
     (result_dir / "daten" / "tracks.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
+    t_video = time.time() - t_start
     print("Suche Schlüsselszenen …", file=sys.stderr)
     try:
         clips = render_scenes(video, data, result_dir, log=(dbg.log if dbg else print))
@@ -363,6 +387,13 @@ def run_analysis(
         except OSError as e:  # OneDrive sperrt Datei, offline, Platte voll …
             print(f"Hinweis: Kopieren nach OneDrive hat nicht geklappt ({e}). Szenen liegen im output-Ordner.",
                   file=sys.stderr)
+
+    t_total = time.time() - t_start
+    timing = (f"Dauer: Videoanalyse {t_video / 60:.1f} min, Szenen/Claude {(t_total - t_video) / 60:.1f} min, "
+              f"gesamt {t_total / 60:.1f} min.")
+    print(timing)
+    if dbg:
+        dbg.log(timing)
 
     pct = round(100 * calibrated_count / wide_analysed) if wide_analysed else 0
     summary = f"Spielfeld erkannt in {pct} % der Weitwinkel-Szenen."

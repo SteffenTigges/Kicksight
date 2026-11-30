@@ -24,6 +24,15 @@ class Detector(Protocol):
     def reset(self) -> None: ...
 
 
+def _cuda_available() -> bool:
+    try:
+        import torch
+
+        return bool(torch.cuda.is_available())
+    except Exception:
+        return False
+
+
 def _np(x) -> np.ndarray:
     if x is None:
         return None
@@ -54,13 +63,14 @@ class YoloDetector:
         self.conf = conf
         self.ball_conf = ball_conf
         self.imgsz = imgsz
+        self.half = _cuda_available() and device != "cpu"  # halbe Genauigkeit: deutlich schneller auf der GPU
         names = {int(k): str(v).lower() for k, v in dict(self.model.names).items()}
         self.roles = {i: ROLE_BY_NAME[n] for i, n in names.items() if n in ROLE_BY_NAME}
         self.player_classes = sorted(self.roles)
         self.ball_classes = sorted(i for i, n in names.items() if n in BALL_NAMES)
 
     def _common(self) -> dict:
-        kw = dict(imgsz=self.imgsz, verbose=False)
+        kw = dict(imgsz=self.imgsz, verbose=False, half=self.half)
         if self.device:
             kw["device"] = self.device
         return kw

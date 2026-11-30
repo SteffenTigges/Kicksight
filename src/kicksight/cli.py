@@ -24,7 +24,9 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("--kein-onedrive", action="store_true",
                    help="Szenen nicht automatisch nach OneDrive kopieren")
     a.add_argument("--debug", action="store_true",
-                   help="Kontrollvideo mit allen Markierungen + debug.zip zum Zurückschicken erzeugen")
+                   help="debug.zip (Standbilder, Log, Daten) zum Zurückschicken erzeugen")
+    a.add_argument("--debug-video", action="store_true",
+                   help="zusätzlich ein komplettes Kontrollvideo erzeugen (langsam)")
     return p
 
 
@@ -43,7 +45,8 @@ def main(argv: list[str] | None = None) -> int:
             max_seconds=args.max_seconds,
             weights=args.weights,
             device=args.device,
-            debug=args.debug,
+            debug=args.debug or args.debug_video,
+            debug_video=args.debug_video,
             publish_cloud=not args.kein_onedrive,
         )
     except KicksightError as e:

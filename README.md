@@ -73,9 +73,9 @@ gespeichert unter `C:\Users\<Name>\.kicksight\models`).
 kicksight analyse "https://www.youtube.com/watch?v=..." --max-seconds 60 --debug
 ```
 
-Erzeugt zusätzlich ein Kontrollvideo (`debug\analyse_debug.mp4`) mit allen erkannten Spielern,
-Teamfarben und einer Mini-Taktikkarte unten rechts, sowie eine **`debug.zip`**. Wenn etwas komisch
-aussieht: die `debug.zip` an Claude schicken.
+Erzeugt zusätzlich eine **`debug.zip`** (Standbilder alle 5 Sekunden mit allen erkannten Spielern,
+Teamfarben und Mini-Taktikkarte, dazu Log und Daten). Wenn etwas komisch aussieht: die `debug.zip` an
+Claude schicken. Ein komplettes Kontrollvideo gibt es mit `--debug-video` (dauert deutlich länger).
 
 ## Ergebnis
 
@@ -83,17 +83,14 @@ Alles landet im Ordner `output\<Videoname>\`:
 
 | Datei | Inhalt |
 |---|---|
-| `szenen\` | **Schlüsselszenen** als Clips (`.mp4`), Standbilder (`.jpg`) und Analysetexte (`.txt`) |
-| `analyse.mp4` | Das ganze Video ohne Markierungen |
+| `szenen\` | **Schlüsselszenen**: Gesamtvideo, PDF, einzelne Clips und Standbilder (siehe unten) |
 | `daten\tracks.json` | Rohdaten pro Frame: Spieler, Teams, Positionen in Metern |
 | `debug\…`, `debug.zip` | nur mit `--debug` |
 
 Am Ende steht z. B. `Spielfeld erkannt in 78 % der Weitwinkel-Szenen.` – je höher, desto besser
 funktionieren später Abstände, Ketten und Formationen.
 
-`analyse.mp4` läuft auf jedem Handy und Tablet. Rüberschicken z. B. per Google Drive/OneDrive,
-USB-Kabel oder Telegram. Bei WhatsApp als **Dokument** senden, sonst leidet die Qualität.
-(Ein QR-Code zum direkten Download im WLAN kommt in Stufe 5.)
+Am Ende steht außerdem, wie lange die Analyse gedauert hat (Videoanalyse und Claude getrennt).
 
 Bei Nahaufnahmen, Jubelszenen und Publikum zeichnet das Programm bewusst nichts ein, weil dort
 kaum Spielfeld zu sehen ist.

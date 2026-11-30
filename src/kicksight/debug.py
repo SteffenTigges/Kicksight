@@ -14,7 +14,8 @@ from .video import VideoWriter
 
 
 class DebugOutput:
-    def __init__(self, result_dir: Path, fps: float, size: tuple[int, int], still_every_s: float = 5.0):
+    def __init__(self, result_dir: Path, fps: float, size: tuple[int, int], still_every_s: float = 5.0,
+                 video: bool = True):
         self.result_dir = Path(result_dir)
         self.dir = self.result_dir / "debug"
         self.stills = self.dir / "stills"
@@ -22,7 +23,10 @@ class DebugOutput:
         self.fps = fps
         self.size = size
         self.still_every = max(1, int(round(still_every_s * fps)))
-        self._writer = VideoWriter(self.dir / "analyse_debug.mp4", fps, size)
+        self.video = video
+        self._next_still = 0
+        self._writer = VideoWriter(self.dir / "analyse_debug.mp4", fps, size) if video else None
+        self._closed = False
         self._log = open(self.dir / "log.txt", "w", encoding="utf-8")
 
     def log(self, msg: str) -> None:
@@ -45,18 +49,25 @@ class DebugOutput:
         return out
 
     def add(self, fr: FrameResult, frame: np.ndarray, players: list[Detection], ball, calibrated: bool) -> None:
+        want_still = fr.index >= self._next_still
+        if not self.video and not want_still:
+            return  # ohne Kontrollvideo nur alle paar Sekunden ein Standbild rendern (spart Zeit)
         out = self.render(fr, frame, players, ball, calibrated)
-        self._writer.write(out)
-        if fr.index % self.still_every == 0:
+        if self._writer is not None:
+            self._writer.write(out)
+        if want_still:
+            self._next_still = fr.index + self.still_every
             ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 80])
             if ok:
                 (self.stills / f"{fr.index:06d}.jpg").write_bytes(buf.tobytes())
 
     def close(self) -> None:
-        if self._writer is None:
+        if self._closed:
             return
-        self._writer.close()
-        self._writer = None
+        self._closed = True
+        if self._writer is not None:
+            self._writer.close()
+            self._writer = None
         self._log.close()
         with zipfile.ZipFile(self.result_dir / "debug.zip", "w", zipfile.ZIP_DEFLATED) as z:
             z.write(self.dir / "log.txt", "debug/log.txt")
