@@ -95,7 +95,10 @@ def _formation_overview(data: dict, formations: dict, out_path: Path) -> tuple[P
             lines.append(f"Team {name} {label}: meist {common[0][0]} ({common[0][1]} von {total} Momenten)"
                          + (f", sonst {', '.join(f for f, _ in common[1:])}" if len(common) > 1 else ""))
             frame = by[idx]
-            img = formation_image(frame, team, sides(frame["time_s"], team) or "left", color)
+            side = sides(frame["time_s"], team)
+            if not side:  # Spielrichtung unklar → lieber keine (womöglich gespiegelte) Grafik
+                continue
+            img = formation_image(frame, team, side, color)
             head = np.full((44, img.shape[1], 3), 18, np.uint8)
             head = draw_text(head, f"Team {name} – {label}: {common[0][0]}", (10, 8), 24, (255, 255, 255))
             tiles.append(np.vstack([head, img]))
@@ -160,15 +163,28 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
 
     pkgs = []
     for i, seq in enumerate(seqs, start=1):
-        pkgs.append((seq, build_package(video, data, seq, result_dir / "daten" / "pakete" / f"{i:02d}", hint)))
+        try:
+            pkgs.append((seq, build_package(video, data, seq, result_dir / "daten" / "pakete" / f"{i:02d}", hint)))
+        except Exception as e:  # ein kaputtes Paket darf die anderen nicht verhindern
+            log(f"Paket {i} übersprungen: {e!r}")
 
     # Bis zu 3 Analysen gleichzeitig – spart viel Wartezeit
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     stop = False
     done = 0
+    def job(i: int, pkg: Path) -> dict:
+        if i <= PARALLEL_CLAUDE:
+            time.sleep((i - 1) * 4)  # Starts staffeln: Claude Code schreibt beim Start seine Einstellungen
+        try:
+            return analyse(pkg, claude)
+        except AnalysisFailed as e:
+            if "Unerwartete Ausgabe" in str(e):  # einmal wiederholen (z. B. Startkonflikt)
+                return analyse(pkg, claude)
+            raise
+
     with ThreadPoolExecutor(max_workers=PARALLEL_CLAUDE) as pool:
-        futures = {pool.submit(analyse, pkg, claude): (i, seq, pkg) for i, (seq, pkg) in enumerate(pkgs, start=1)}
+        futures = {pool.submit(job, i, pkg): (i, seq, pkg) for i, (seq, pkg) in enumerate(pkgs, start=1)}
         for fut in as_completed(futures):
             i, seq, pkg = futures[fut]
             done += 1
@@ -183,10 +199,11 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
                 log(msg)
                 notes.append("Hinweis: Nicht alle Szenen konnten analysiert werden (Claude-Kontingent/Anmeldung).")
                 stop = True
-                for f in futures:
-                    f.cancel()
+                pool.shutdown(wait=False, cancel_futures=True)
                 continue
-            except AnalysisFailed as e:
+            except (AnalysisFailed, Exception) as e:  # jeder andere Fehler betrifft nur diese Szene
+                if not isinstance(e, AnalysisFailed):
+                    e = AnalysisFailed(f"Unerwarteter Fehler: {e!r}")
                 print(f"  Szene {i} nicht analysiert: {e}", file=sys.stderr)
                 log(f"Szene {i}: {e}")
                 fails.append(str(e))
@@ -194,13 +211,11 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
                     notes.append(f"Hinweis: Claude Code hat dreimal denselben Fehler gemeldet – abgebrochen: {e}")
                     print("Dreimal derselbe Fehler – breche die Claude-Analyse ab.", file=sys.stderr)
                     stop = True
-                    for f in futures:
-                        f.cancel()
+                    pool.shutdown(wait=False, cancel_futures=True)
                 continue
             results.append((seq, pkg, a))
             save()
     results.sort(key=lambda r: r[0].start_frame)
-    save()
     save()
 
     relevant = sorted([r for r in results if r[2].get("relevant")],
@@ -209,7 +224,7 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
     structure = [r for r in relevant if r[2].get("phase") in STRUCTURE_PHASES][:STRUCTURE_SLOTS]
     chosen = structure + [r for r in relevant if r not in structure][:MAX_SCENES - len(structure)]
     chosen.sort(key=lambda r: r[0].start_frame)
-    lines, paths, rendered = [], [], []
+    lines, paths, rendered, scene_nos = [], [], [], []
     for n, (seq, pkg, a) in enumerate(chosen, start=1):
         numbers = {int(k): v for k, v in json.loads((pkg / "nummern.json").read_text(encoding="utf-8")).items()}
         k = min(max(1, int(a.get("freeze_bild", 1))), len(seq.keyframes))
@@ -233,6 +248,7 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
         (text_dir / path.with_suffix(".txt").name).write_text(_scene_text(a, t), encoding="utf-8")
         paths.append(path)
         rendered.append((path.with_suffix(".jpg"), a, t))
+        scene_nos.append(n)
         lines.append(f"{n:02d}  {int(t // 60):02d}:{int(t % 60):02d}  {a['titel']}\n    {a.get('bildtext', '')}")
     from .report import make_pdf
 
@@ -244,11 +260,14 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
     if paths:
         print("Erstelle Gesamtvideo mit allen Szenen …", file=sys.stderr, flush=True)
         try:
-            first = cv2.imread(str(paths[0].with_suffix(".jpg")))
+            import numpy as np
+
+            # imdecode statt imread: funktioniert unter Windows auch mit Umlauten im Pfad
+            first = cv2.imdecode(np.fromfile(str(paths[0].with_suffix(".jpg")), np.uint8), cv2.IMREAD_COLOR)
             csize = (first.shape[1], first.shape[0])
-            cards = [(pp, title_card(csize, f"Szene {i}  ·  {int(tt // 60):02d}:{int(tt % 60):02d}", aa["titel"],
+            cards = [(pp, title_card(csize, f"Szene {sn}  ·  {int(tt // 60):02d}:{int(tt % 60):02d}", aa["titel"],
                                      aa.get("bildtext", "")))
-                     for i, (pp, (_, aa, tt)) in enumerate(zip(paths, rendered), start=1)]
+                     for sn, pp, (_, aa, tt) in zip(scene_nos, paths, rendered)]
             intro = title_card(csize, "KICKSIGHT – SPIELANALYSE", video.stem, f"{len(paths)} Schlüsselszenen")
             combine_clips(cards, out_dir / "00_gesamtanalyse.mp4", fps, intro)
         except Exception as e:  # Gesamtvideo ist Zugabe

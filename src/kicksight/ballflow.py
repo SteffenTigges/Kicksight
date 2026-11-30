@@ -32,31 +32,38 @@ def _owner(frame: dict, radius_m: float) -> tuple[int, int | None] | None:
     return who
 
 
-def ball_touches(frames: list[dict], radius_m: float = 2.0, min_frames: int = 2) -> list[Touch]:
-    """Zusammenhängende Ballbesitz-Abschnitte je Spieler (kurze Fehl-Zuordnungen werden ignoriert)."""
-    raw: list[Touch] = []
+def ball_touches(frames: list[dict], radius_m: float = 2.0, min_frames: int = 3) -> list[Touch]:
+    """Zusammenhängende Ballbesitz-Abschnitte je Spieler. Kurze Zufallsnähe (Ball fliegt über einen
+    Spieler hinweg) zählt nicht; das Team eines Abschnitts ist die Mehrheit seiner Zuordnungen."""
+    runs: list[list] = []  # [track_id, start, end, frames, team_votes]
     for f in frames:
         who = _owner(f, radius_m)
         if who is None:
             continue
         tid, team = who
-        if raw and raw[-1].track_id == tid:
-            raw[-1].end = f["index"]
+        if runs and runs[-1][0] == tid:
+            r = runs[-1]
+            r[2] = f["index"]
+            r[3] += 1
+            r[4].append(team)
         else:
-            raw.append(Touch(tid, team, f["index"], f["index"]))
-    counts = {}
-    for f in frames:
-        who = _owner(f, radius_m)
-        if who:
-            counts[(who[0], f["index"])] = 1
-    out = []
-    for t in raw:
-        n = sum(1 for (tid, idx) in counts if tid == t.track_id and t.start <= idx <= t.end)
-        if n >= min_frames:
-            if out and out[-1].track_id == t.track_id:
-                out[-1].end = t.end
-            else:
-                out.append(t)
+            runs.append([tid, f["index"], f["index"], 1, [team]])
+    # 1) Einzelbild-Störungen entfernen, 2) gleiche Spieler wieder zusammenfügen, 3) Mindestdauer prüfen
+    merged: list[list] = []
+    for r in (r for r in runs if r[3] > 1):
+        if merged and merged[-1][0] == r[0]:
+            m = merged[-1]
+            m[2], m[3] = r[2], m[3] + r[3]
+            m[4] += r[4]
+        else:
+            merged.append(list(r))
+    out: list[Touch] = []
+    for tid, start, end, n, votes in merged:
+        if n < min_frames:
+            continue
+        known = [v for v in votes if v is not None]
+        team = max(set(known), key=known.count) if known else None
+        out.append(Touch(tid, team, start, end))
     return out
 
 

@@ -71,15 +71,26 @@ def combine_clips(clips: list[tuple[Path, np.ndarray]], out_path: Path, fps: flo
     """Gesamtvideo: optionale Intro-Tafel, dann je Szene Titelkarte + Clip."""
     from .video import read_frames
 
-    size = (clips[0][1].shape[1], clips[0][1].shape[0])
+    h, w = clips[0][1].shape[:2]
+    size = (w + w % 2, h + h % 2)  # VideoWriter rundet auf gerade Maße – Clips kommen so zurück
+
+    def fit(img):
+        if (img.shape[1], img.shape[0]) == size:
+            return img
+        out = np.zeros((size[1], size[0], 3), np.uint8)
+        hh, ww = min(img.shape[0], size[1]), min(img.shape[1], size[0])
+        out[:hh, :ww] = img[:hh, :ww]
+        return out
+
     with VideoWriter(out_path, fps, size, quality=CLIP_QUALITY) as wr:
         if intro is not None:
+            intro = fit(intro)
             for _ in range(int(round(3.0 * fps))):
                 wr.write(intro)
         for clip, card in clips:
+            card = fit(card)
             for _ in range(int(round(card_s * fps))):
                 wr.write(card)
             for _, f in read_frames(clip):
-                if (f.shape[1], f.shape[0]) == size:
-                    wr.write(f)
+                wr.write(fit(f))
     return out_path

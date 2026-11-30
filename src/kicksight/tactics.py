@@ -13,13 +13,29 @@ HALF = PITCH_LENGTH / 2
 
 
 def team_sides(frames: list[dict], window_s: float = 45.0) -> Callable[[float, int], str | None]:
-    """Seite des eigenen Tors je Team und Zeitpunkt – aus Torwart-Sichtungen (erkennt Seitenwechsel)."""
+    """Seite des eigenen Tors je Team und Zeitpunkt – aus Torwart-Sichtungen (erkennt Seitenwechsel).
+
+    Mehrheit aller Sichtungen im Zeitfenster; schnell über Binärsuche + Präfixsummen (viele Aufrufe)."""
     seen: dict[int, list[tuple[float, str]]] = {0: [], 1: []}
     for f in frames:
         for d in f["detections"]:
             if d.get("role") == "goalkeeper" and d.get("team") in (0, 1) and d.get("pitch"):
                 seen[d["team"]].append((f["time_s"], "left" if d["pitch"][0] < HALF else "right"))
     times = {t: [s[0] for s in v] for t, v in seen.items()}
+    lefts = {}
+    for t, v in seen.items():  # Präfixsumme der „links“-Sichtungen
+        acc, pre = 0, [0]
+        for _, sd in v:
+            acc += sd == "left"
+            pre.append(acc)
+        lefts[t] = pre
+    cache: dict[tuple[float, int], str | None] = {}
+
+    def window(team: int, t: float) -> tuple[int, int]:
+        ts = times[team]
+        lo, hi = bisect.bisect_left(ts, t - window_s), bisect.bisect_right(ts, t + window_s)
+        n_left = lefts[team][hi] - lefts[team][lo]
+        return n_left, (hi - lo) - n_left
 
     def nearest(team: int, t: float) -> tuple[float, str] | None:
         ts = times[team]
@@ -30,22 +46,24 @@ def team_sides(frames: list[dict], window_s: float = 45.0) -> Callable[[float, i
         return min(cands, key=lambda s: abs(s[0] - t))
 
     def side(t: float, team: int) -> str | None:
-        # Mehrheit aller Sichtungen im Zeitfenster (einzelne falsch zugeordnete Torhüter kippen nichts)
-        votes = {"left": 0, "right": 0}
-        for tt, sd in seen[team]:
-            if abs(tt - t) <= window_s:
-                votes[sd] += 1
-        for tt, sd in seen[1 - team]:
-            if abs(tt - t) <= window_s:
-                votes["right" if sd == "left" else "left"] += 1
-        if votes["left"] != votes["right"]:
-            return "left" if votes["left"] > votes["right"] else "right"
-        own, other = nearest(team, t), nearest(1 - team, t)
-        if own and (not other or abs(own[0] - t) <= abs(other[0] - t)):
-            return own[1]
-        if other:
-            return "right" if other[1] == "left" else "left"
-        return None
+        key = (round(t, 2), team)
+        if key in cache:
+            return cache[key]
+        own_l, own_r = window(team, t)
+        oth_l, oth_r = window(1 - team, t)
+        votes_left, votes_right = own_l + oth_r, own_r + oth_l  # Gegner-Torwart links → eigenes Tor rechts
+        if votes_left != votes_right:
+            res = "left" if votes_left > votes_right else "right"
+        else:
+            own, other = nearest(team, t), nearest(1 - team, t)
+            if own and (not other or abs(own[0] - t) <= abs(other[0] - t)):
+                res = own[1]
+            elif other:
+                res = "right" if other[1] == "left" else "left"
+            else:
+                res = None
+        cache[key] = res
+        return res
 
     return side
 
