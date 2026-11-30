@@ -17,6 +17,7 @@ class Sequence:
     end_frame: int
     keyframes: list[int]
     danger: float
+    buildup: float = 0.0  # Anteil der Zeit, in der ein Team in der eigenen Hälfte geordnet aufbaut
 
 
 def _goal_proximity(frame: dict) -> float:
@@ -30,8 +31,23 @@ def _goal_proximity(frame: dict) -> float:
     return max(0.0, 1.0 - dist / (PITCH_LENGTH / 2))
 
 
+def _buildup_flags(data: dict) -> dict[int, bool]:
+    """Frame-Index → Ball beim Team in Besitz, in dessen eigener Hälfte (= Spielaufbau)."""
+    from .tactics import depth, possession, team_sides
+
+    frames = data["frames"]
+    sides = team_sides(frames)
+    flags = {}
+    for f, o in zip(frames, possession(frames)):
+        ball = next((d["pitch"] for d in f["detections"] if d["cls"] == "ball" and d.get("pitch")), None)
+        side = sides(f["time_s"], o) if o is not None else None
+        flags[f["index"]] = bool(ball and side and depth(ball[0], side) < PITCH_LENGTH / 2)
+    return flags
+
+
 def find_sequences(data: dict, min_s: float = 3.0, n_keyframes: int = 8) -> list[Sequence]:
     fps = float(data["video"]["fps"])
+    build = _buildup_flags(data)
     runs: list[list[dict]] = []
     cur: list[dict] = []
     for f in data["frames"]:
@@ -54,10 +70,16 @@ def find_sequences(data: dict, min_s: float = 3.0, n_keyframes: int = 8) -> list
         picks = np.linspace(0, len(pool) - 1, n_keyframes).round().astype(int)
         keyframes = sorted({pool[i]["index"] for i in picks})
         danger = min(1.0, dur / 10.0) + max(_goal_proximity(f) for f in calibrated)
-        out.append(Sequence(run[0]["shot_id"], run[0]["index"], run[-1]["index"], keyframes, round(danger, 3)))
+        buildup = sum(build.get(f["index"], False) for f in run) / len(run)
+        out.append(Sequence(run[0]["shot_id"], run[0]["index"], run[-1]["index"], keyframes, round(danger, 3),
+                            round(buildup, 3)))
     return out
 
 
-def pick_for_analysis(seqs: list[Sequence], limit: int = 12) -> list[Sequence]:
-    best = sorted(seqs, key=lambda s: -s.danger)[:limit]
-    return sorted(best, key=lambda s: s.start_frame)
+def pick_for_analysis(seqs: list[Sequence], limit: int = 12, buildup_slots: int = 4) -> list[Sequence]:
+    """Gefährlichste Szenen + gezielt Aufbauszenen (Spielaufbau ist für die Analyse genauso wichtig)."""
+    build = sorted([s for s in seqs if s.buildup >= 0.4], key=lambda s: (-s.buildup, -(s.end_frame - s.start_frame)))
+    chosen = build[:buildup_slots]
+    rest = [s for s in sorted(seqs, key=lambda s: -s.danger) if s not in chosen]
+    chosen += rest[:limit - len(chosen)]
+    return sorted(chosen, key=lambda s: s.start_frame)

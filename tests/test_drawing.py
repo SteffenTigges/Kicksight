@@ -17,6 +17,11 @@ def frame(i, dets, homography=True):
 
 
 DETS = [det(1, 200, 300), det(2, 400, 300), det(3, 300, 400), det(4, 600, 350, 1)]
+def with_ball(f, x):
+    f = dict(f, detections=f["detections"] + [{"cls": "ball", "conf": 0.5, "pitch": [x * 0.1, 30.0], "bbox": [x, 298, x + 4, 302]}])
+    return f
+
+
 DATA = {"video": {"fps": FPS, "width": 800, "height": 500},
         "teams": {"0": {"lab": [110, 165, 154], "name": "rot"}, "1": {"lab": [240, 128, 128], "name": "weiß"}},
         "frames": [frame(i, [det(1, 150 + i * 2, 300)] + DETS[1:]) for i in range(0, 26, 2)] + [frame(26, DETS)]}
@@ -75,3 +80,13 @@ def test_compose_bars_keep_picture():
     top, bottom = bar_heights(IMG.shape[0])
     assert out.shape == (IMG.shape[0] + top + bottom, IMG.shape[1], 3)
     assert np.array_equal(out[top:top + IMG.shape[0]], IMG)  # Spielbild unverändert, Text nur in den Balken
+
+
+def test_ballweg_after_freeze_from_data():
+    frames = [with_ball(frame(i, DETS), 200 + i * 10) for i in range(0, 52, 2)]
+    data = dict(DATA, frames=frames)
+    f = frames[0]
+    out, _ = render_analysis(IMG, f, {"markierungen": [{"typ": "ballweg", "zeitraum": "danach"}]}, NUM, data)
+    assert changed(out)
+    out2, _ = render_analysis(IMG, f, {"markierungen": [{"typ": "ballweg", "zeitraum": "davor"}]}, NUM, data)
+    assert not changed(out2)  # vor dem ersten Bild gibt es keinen Ballweg

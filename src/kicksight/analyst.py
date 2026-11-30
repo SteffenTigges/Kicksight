@@ -50,11 +50,12 @@ SCHEMA = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "typ": {"type": "string", "enum": ["kreis", "pfeil", "laufweg", "kette", "zone", "abstand"]},
+                    "typ": {"type": "string", "enum": ["kreis", "pfeil", "laufweg", "ballweg", "kette", "zone", "abstand"]},
                     "spieler": {"type": "array", "items": {"type": "integer"}},
                     "von": {"type": "integer"},
                     "nach": {"type": "integer"},
                     "art": {"type": "string", "enum": ["pass", "lauf"]},
+                    "zeitraum": {"type": "string", "enum": ["davor", "danach"]},
                     "farbe": {"type": "string", "enum": FARBEN},
                     "beschriftung": {"type": "string", "maxLength": 30},
                 },
@@ -96,6 +97,10 @@ Lies zuerst `daten.json`, dann alle Bilder `bild1.jpg` … (in zeitlicher Reihen
    und Passwege (Zentrum, Rückraum, Raum hinter der Kette) besetzt? Sind die Ketten geordnet?
 5. Spieler ohne Ball: Welcher Laufweg wurde nicht verfolgt? Wer war frei?
 6. Auch Positives benennen (gutes Pressing, gelungene Kombination, gute Absicherung).
+7. Aufbauszenen sind genauso wichtig wie Torszenen: Beschreibe die Aufbaustruktur (tiefste Linie,
+   Sechser, Breite, letzte Linie, Restverteidigung) und zeige sie mit `kette`-Markierungen je Linie.
+8. Miss das, was in DIESER Szene entscheidend ist (siehe Taktik-Wissen „Was messen?“) – z. B. beim Tor
+   den Abstand zwischen Schütze und seinem Gegenspieler, nicht automatisch die Abwehrkette.
 Kompaktheit und Kettenabstände nur bewerten, wenn das verteidigende Team wirklich organisiert steht –
 nicht während eines Konters, Gegentors oder Gewühls im Strafraum.
 
@@ -113,7 +118,10 @@ nicht während eines Konters, Gegentors oder Gewühls im Strafraum.
 - `markierungen` (für `freeze_bild`, nur Nummern, die in diesem Bild zu sehen sind, sparsam – 2 bis 6 Stück):
   - `kreis`: `spieler` [Nummern], `farbe` – hebt Schlüsselspieler hervor (z. B. freier Spieler rot).
   - `pfeil`: `von`, `nach` (Nummern), `art` "pass" (Ballweg) oder "lauf" (Laufweg zu einem Mitspieler/Gegner).
-  - `laufweg`: `spieler` [eine Nummer] – zeichnet den gelaufenen Weg der letzten 2 Sekunden.
+  - `laufweg`: `spieler` [eine Nummer], `zeitraum` "davor" (Weg der letzten 2 s) oder "danach" (Lauf der
+    nächsten 2 s, z. B. in die Tiefe) – exakt aus den Daten gezeichnet.
+  - `ballweg`: `zeitraum` "danach" (wohin der Ball in den nächsten 2 s geht) oder "davor" – exakt aus den
+    Daten gezeichnet. Bevorzugt statt geratener Pass-Pfeile.
   - `kette`: `spieler` [Nummern einer Kette] – verbindet sie mit einer Linie (z. B. Abwehrkette).
   - `zone`: `spieler` [3+ Nummern], `farbe` – schattiert den Raum zwischen ihnen (z. B. Lücke rot).
   - `abstand`: `spieler` [2 Nummern] – Linie mit Abstand in Metern.

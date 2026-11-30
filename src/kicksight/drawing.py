@@ -61,11 +61,19 @@ def _label(img, text, center, size, color=WHITE, bg=BLACK):
     return draw_text(img, text, (x, y), size, color, bg=bg)
 
 
-def _trail(track_id: int, freeze_idx: int, data: dict, Hinv: np.ndarray) -> list[tuple[int, int]]:
+def _window(freeze_idx: int, data: dict, zeitraum: str | None) -> tuple[float, float]:
     fps = float(data["video"]["fps"])
+    if zeitraum == "danach":
+        return freeze_idx, freeze_idx + LAUFWEG_S * fps
+    return freeze_idx - LAUFWEG_S * fps, freeze_idx
+
+
+def _trail(track_id: int, freeze_idx: int, data: dict, Hinv: np.ndarray, zeitraum: str | None = None,
+           shot_id: int | None = None) -> list[tuple[int, int]]:
+    lo, hi = _window(freeze_idx, data, zeitraum)
     pts = []
     for f in data["frames"]:
-        if freeze_idx - LAUFWEG_S * fps <= f["index"] <= freeze_idx:
+        if lo <= f["index"] <= hi and (shot_id is None or f["shot_id"] == shot_id):
             for d in f["detections"]:
                 if d.get("track_id") == track_id and d["cls"] == "player" and d.get("pitch"):
                     pts.append(d["pitch"])
@@ -127,9 +135,21 @@ def render_analysis(img: np.ndarray, frame: dict, analysis: dict, numbers: dict[
                 cv2.line(out, a, end, c, thick, cv2.LINE_AA)
             _arrow_head(out, end, a, c, size)
             labels.append((text, ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - size), c))
+        elif typ == "ballweg" and Hinv is not None:
+            from .ballflow import ball_path
+
+            lo, hi = _window(frame["index"], data, m.get("zeitraum") or "danach")
+            path = [p for p in ball_path([f for f in data["frames"] if f["shot_id"] == frame["shot_id"]], lo, hi)]
+            if len(path) >= 2:
+                pts = [tuple(p) for p in to_pitch(Hinv, path).astype(int)]
+                c = _color(m.get("farbe") or "weiss", None, data)
+                cv2.polylines(out, [np.array(pts, np.int32).reshape(-1, 1, 2)], False, BLACK, thick + 3, cv2.LINE_AA)
+                cv2.polylines(out, [np.array(pts, np.int32).reshape(-1, 1, 2)], False, c, thick, cv2.LINE_AA)
+                _arrow_head(out, pts[-1], pts[max(0, len(pts) - 4)], c, size)
+                labels.append((text, (pts[len(pts) // 2][0], pts[len(pts) // 2][1] - size), c))
         elif typ == "laufweg" and ids and Hinv is not None:
             d = det_of[ids[0]]
-            pts = _trail(d["track_id"], frame["index"], data, Hinv)
+            pts = _trail(d["track_id"], frame["index"], data, Hinv, m.get("zeitraum"), frame["shot_id"])
             if pts:
                 c = _color(m.get("farbe") or "gelb", d, data)
                 _dashed(out, pts, c, thick)

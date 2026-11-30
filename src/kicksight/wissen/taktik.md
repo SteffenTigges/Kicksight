@@ -109,3 +109,54 @@ Jede Bewertung hängt davon ab, wer in Ballbesitz ist. Bestimme für JEDES Bild:
 - Ganze Formationen und Abstände über das ganze Feld sind meist nicht sichtbar – vorsichtig
   formulieren („in dieser Szene“, „im Bildausschnitt“).
 - Lieber eine Szene als nicht relevant markieren als etwas Unsicheres zu behaupten.
+
+## 10. Spielaufbau und Grundformation lesen
+- Formation auf dem Spielberichtsbogen ≠ tatsächliche Form auf dem Platz. Die Form ändert sich je
+  Phase: Aufbau (z. B. 3-2 oder 2-3), Angriff im letzten Drittel (z. B. 2-3-5 oder 3-2-5), gegen den Ball
+  (z. B. 4-4-2-Mittelblock). Mit Ball ≠ gegen den Ball.
+- Aus einem Standbild lesen (Aufbau): 1) Wie viele Spieler in der tiefsten Linie (2, 3 oder 4)?
+  2) Wie viele davor als Sechser/Pivot (1 = Einzelsechser, 2 = Doppelsechs)? 3) Wer gibt die Breite
+  (Außenverteidiger hoch? Flügelspieler an der Linie)? 4) Wie viele in der letzten Linie? 5) Torwart als
+  zusätzlicher Aufbauspieler? 6) Restverteidigung: wie viele bleiben hinter dem Ball?
+- Typische Aufbaustrukturen: 2-3 (zwei Innenverteidiger, drei davor), 3-2 (ein Außenverteidiger bleibt
+  hinten oder ein Sechser kippt ab), 2-1-3, 4-2 (vorsichtig), Box (2 Sechser + 2 Zehner im Zentrum).
+- Bewertung Aufbau: Überzahl gegen die erste Pressinglinie? Anspielstationen zwischen den Linien?
+  Wird der Gegner hergelockt und dann überspielt, oder kommt nur Quer-/Rückpassspiel heraus?
+  Ballverlust im Aufbau = besonders gefährlich (kurzer Weg zum eigenen Tor).
+- Gegen den Ball: Anzahl der Spieler in erster Pressinglinie, Mittelfeldkette, Abwehrkette → Block
+  (z. B. 4-4-2, 4-1-4-1, 5-3-2); Höhe des Blocks; wird ins Zentrum oder nach außen gelenkt?
+- In `daten.json` steht ggf. eine automatische `formation_schaetzung` aus vielen Momenten des Spiels –
+  nutze sie als Hinweis, aber vertraue dem, was du im Bild siehst.
+
+## 11. Individuelles Verteidigen (Bewertungskriterien)
+- Torseitig stehen: Verteidiger zwischen Gegenspieler und eigenem Tor.
+- Ball UND Gegenspieler sehen (offene, seitliche Körperstellung) – „Ballschauen“ und dabei den Lauf
+  in den Rücken verlieren ist ein Klassiker vor Gegentoren.
+- Abstand zum Gegenspieler: im Strafraum eng (etwa 1–2 m, „Armlänge“); weiter weg vom Tor darf der
+  Abstand größer sein. Wer im Strafraum 4–5 m vom Abschlussspieler weg ist, ist zu weit weg.
+- 1-gegen-1: seitlich, tief, verzögern, nach außen lenken statt hineinzuspringen.
+- Läufe verfolgen: Wer übergibt an wen? Ein nicht übergebener Lauf ist oft der eigentliche Fehler.
+
+## 12. Was messen? (passend zur Szene, nicht immer Kettenabstände)
+- Torschuss/Tor: Abstand zwischen Schütze und dem zuständigen Verteidiger im Moment des Passes bzw.
+  Abschlusses („war er nah genug dran?“). Dazu ggf. Abstand Passgeber ↔ nächster Gegenspieler
+  (gab es Druck auf den Ball?).
+- Steilpass/Tiefenlauf: Abstand Läufer ↔ Verteidiger beim Pass, Druck auf den Passgeber.
+- Flanke/Rückraum: Abstand Flankengeber ↔ Verteidiger; Abstand des Abnehmers zu seinem Bewacher;
+  ist der Rückraum (Elfmeterpunkt/Strafraumkante) besetzt?
+- Konter: wie viele Restverteidiger gegen wie viele Angreifer; Abstand des Ballführers zum nächsten
+  Gegenspieler (Druck oder nicht).
+- Pressing: Abstand Pressender ↔ Ballführer, Absicherung dahinter.
+- Aufbau: Staffelung der Aufbauspieler, Abstand Sechser ↔ Abwehrlinie, freie Anspielstation.
+- Kettenabstände/Kompaktheit nur, wenn ein Team wirklich organisiert steht.
+- `naechster_gegner` in `daten.json` gibt für jeden Spieler den nächsten Gegenspieler und den Abstand
+  in Metern – nutze das für die richtige `abstand`-Markierung.
+
+## 13. Ballwege niemals raten
+- Wohin der Ball gespielt wird, steht in `paesse_und_ballverluste_laut_daten` und
+  `ballverlauf_laut_daten` (aus den Tracking-Daten). Ein `pfeil` mit `art: "pass"` nur, wenn dieser Pass
+  dort steht oder eindeutig in den Bildern zu sehen ist.
+- Um zu zeigen, wohin der Ball nach dem Freeze-Moment geht, nutze `ballweg` mit `zeitraum: "danach"`
+  (wird exakt aus den Daten gezeichnet). Für den Weg zum Freeze-Moment `zeitraum: "davor"`.
+- Für Laufwege nach dem Freeze-Moment (z. B. der entscheidende Lauf in die Tiefe): `laufweg` mit
+  `zeitraum: "danach"`.

@@ -44,3 +44,19 @@ def test_pick_limit_sorted():
         frames += [fr(k * 200 + 100 + i, shot=k, wide=False) for i in range(100)]
     picked = pick_for_analysis(find_sequences(data(frames)), limit=3)
     assert len(picked) == 3 and [p.start_frame for p in picked] == [0, 200, 400]
+
+
+def test_buildup_sequences_get_slots():
+    def bfr(i, shot, ball_x, owner_x):
+        dets = [{"cls": "player", "pitch": [owner_x, 30], "team": 0, "role": "player", "track_id": 1, "bbox": [0, 0, 1, 1]},
+                {"cls": "player", "pitch": [3, 34], "team": 0, "role": "goalkeeper", "track_id": 9, "bbox": [0, 0, 1, 1]},
+                {"cls": "ball", "pitch": [ball_x, 30], "bbox": [0, 0, 1, 1]}]
+        return {"index": i, "time_s": i / FPS, "shot_id": shot, "wide": True, "calibrated": True, "detections": dets}
+    frames = []
+    for k in range(4):  # 4 gefährliche Szenen am gegnerischen Tor
+        frames += [bfr(k * 200 + i, k, 100, 99.5) for i in range(100)] + [fr(k * 200 + 100 + i, shot=k, wide=False) for i in range(100)]
+    frames += [bfr(800 + i, 9, 20, 20.5) for i in range(100)]  # Aufbau in der eigenen Hälfte
+    seqs = find_sequences(data(frames))
+    assert max(s.buildup for s in seqs) > 0.9
+    picked = pick_for_analysis(seqs, limit=3, buildup_slots=1)
+    assert any(s.shot_id == 9 for s in picked)

@@ -21,12 +21,20 @@ def frames_by_index(data: dict) -> dict[int, dict]:
     return {f["index"]: f for f in data["frames"]}
 
 
+def seq_frames(data: dict, seq: Sequence) -> list[dict]:
+    return [f for f in data["frames"] if seq.start_frame <= f["index"] <= seq.end_frame]
+
+
 def number_map(data: dict, seq: Sequence) -> dict[int, int]:
-    """Nummer (1…N) → Track-ID, für alle Spieler mit Track-ID in den Keyframes."""
+    """Nummer (1…N) → Track-ID. Zuerst alle Spieler der Keyframes, dann weitere aus der Sequenz
+    (z. B. Passempfänger zwischen zwei Standbildern)."""
     by = frames_by_index(data)
-    ids = sorted({d["track_id"] for k in seq.keyframes for d in by[k]["detections"]
-                  if d["cls"] == "player" and d.get("track_id") is not None})
-    return {n: tid for n, tid in enumerate(ids, start=1)}
+    key_ids = sorted({d["track_id"] for k in seq.keyframes for d in by[k]["detections"]
+                      if d["cls"] == "player" and d.get("track_id") is not None})
+    from .ballflow import ball_touches
+
+    extra = sorted({t.track_id for t in ball_touches(seq_frames(data, seq))} - set(key_ids))
+    return {n: tid for n, tid in enumerate(key_ids + extra, start=1)}
 
 
 def team_label(data: dict, team) -> str:
@@ -78,7 +86,7 @@ def draw_numbers(img: np.ndarray, frame: dict, numbers: dict[int, int], data: di
     return out
 
 
-def build_package(video: Path, data: dict, seq: Sequence, out_dir: Path) -> Path:
+def build_package(video: Path, data: dict, seq: Sequence, out_dir: Path, extra: dict | None = None) -> Path:
     if out_dir.exists():  # Reste früherer Läufe entfernen, sonst liest Claude alte Bilder
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -89,6 +97,21 @@ def build_package(video: Path, data: dict, seq: Sequence, out_dir: Path) -> Path
     owner = dict(zip([f["index"] for f in data["frames"]], possession(data["frames"])))
     sides = team_sides(data["frames"])
     t_mid = (seq.start_frame + seq.end_frame) / 2 / fps
+
+    from .ballflow import ball_events, ball_touches, nearest_opponent
+
+    frames = seq_frames(data, seq)
+    touches = ball_touches(frames)
+    nr = lambda tid: by_tid.get(tid)  # noqa: E731
+    ballverlauf = [{"nr": nr(t.track_id), "team": team_label(data, t.team), "von_s": round(t.start / fps, 2),
+                    "bis_s": round(t.end / fps, 2)} for t in touches]
+    ereignisse = [{"art": "Pass" if e.kind == "pass" else "Ballbesitzwechsel", "von_nr": nr(e.from_tid),
+                   "zu_nr": nr(e.to_tid), "von_team": team_label(data, e.team_from), "zu_team": team_label(data, e.team_to),
+                   "zeit_s": round(e.start / fps, 2)} for e in ball_events(touches)]
+
+    def holder(frame: dict) -> int | None:
+        t = next((t for t in touches if t.start <= frame["index"] <= t.end), None)
+        return nr(t.track_id) if t else None
 
     bilder = []
     for k, idx in enumerate(seq.keyframes, start=1):
@@ -103,19 +126,24 @@ def build_package(video: Path, data: dict, seq: Sequence, out_dir: Path) -> Path
         spieler = []
         for d in frame["detections"]:
             if d["cls"] == "player" and d.get("track_id") in by_tid:
-                spieler.append({
+                entry = {
                     "nr": by_tid[d["track_id"]],
                     "team": "Schiedsrichter" if d.get("role") == "referee" else team_label(data, d.get("team")),
                     "rolle": {"goalkeeper": "Torwart", "referee": "Schiedsrichter"}.get(d.get("role"), "Feldspieler"),
                     "x": round(d["pitch"][0], 1) if d.get("pitch") else None,
                     "y": round(d["pitch"][1], 1) if d.get("pitch") else None,
-                })
+                }
+                near = nearest_opponent(frame, d)
+                if near and near[0].get("track_id") in by_tid:
+                    entry["naechster_gegner"] = {"nr": by_tid[near[0]["track_id"]], "abstand_m": round(near[1], 1)}
+                spieler.append(entry)
         ball = next((d["pitch"] for d in frame["detections"] if d["cls"] == "ball" and d.get("pitch")), None)
         o = owner.get(idx)
         bilder.append({
             "bild": f"bild{k}.jpg",
             "zeit_s": round(frame["time_s"], 2),
             "ballbesitz_geschaetzt": team_label(data, o) if o is not None else "unklar",
+            "ballfuehrer_nr_laut_daten": holder(frame),
             "ball": [round(ball[0], 1), round(ball[1], 1)] if ball else None,
             "spieler": sorted(spieler, key=lambda s: s["nr"]),
         })
@@ -130,8 +158,12 @@ def build_package(video: Path, data: dict, seq: Sequence, out_dir: Path) -> Path
         "teams": [team_label(data, 0), team_label(data, 1)],
         "spielrichtung": richtung or "unbekannt",
         "sequenz": {"von_s": round(seq.start_frame / fps, 1), "bis_s": round(seq.end_frame / fps, 1)},
+        "ballverlauf_laut_daten": ballverlauf,
+        "paesse_und_ballverluste_laut_daten": ereignisse,
         "bilder": bilder,
     }
+    if extra:
+        daten.update(extra)
     (out_dir / "daten.json").write_text(json.dumps(daten, ensure_ascii=False, indent=1), encoding="utf-8")
     (out_dir / "nummern.json").write_text(json.dumps({str(n): t for n, t in numbers.items()}), encoding="utf-8")
     return out_dir

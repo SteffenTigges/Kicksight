@@ -127,7 +127,8 @@ Die bis zu 8 wichtigsten Szenen landen in `szenen\`:
 | Datei | Inhalt |
 |---|---|
 | `00_gesamtanalyse.mp4` | **Alle Szenen hintereinander** in einem Video, mit Titelkarte vor jeder Szene |
-| `00_analyse.pdf` | Die ganze Analyse zum Lesen (Übersicht + eine Seite pro Szene) |
+| `00_analyse.pdf` | Die ganze Analyse zum Lesen (Übersicht, Grundformationen, eine Seite pro Szene) |
+| `00_grundformationen.jpg` | Geschätzte Grundformation je Team mit und gegen den Ball (nur bei genug Daten) |
 | `01_team-dunkel-konter-zum-0-1_01m34s.mp4` | Einzelne Szene: läuft an, Zeitlupe, Freeze mit Markierungen, läuft weiter |
 | `….jpg` | Das markierte Standbild der Szene |
 | `texte\…` | Analysetexte als Textdateien (bleiben nur am PC) |

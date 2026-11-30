@@ -56,7 +56,8 @@ SECTIONS = (("entstehung", "Entstehung"), ("kipp_moment", "Moment, in dem es kip
             ("schlecht", "Schlecht"), ("taktische_idee", "Taktische Idee"))
 
 
-def make_pdf(scenes: list[tuple[Path, dict, float]], out_path: Path, title: str, notes: list[str] = ()) -> Path:
+def make_pdf(scenes: list[tuple[Path, dict, float]], out_path: Path, title: str, notes: list[str] = (),
+             formation: tuple[Path, list[str]] | None = None) -> Path:
     """`scenes`: (Standbild, Analyse, Zeit in s). Schreibt ein mehrseitiges PDF."""
     pages = []
     cover = _Page()
@@ -74,6 +75,17 @@ def make_pdf(scenes: list[tuple[Path, dict, float]], out_path: Path, title: str,
     cover.text("Hinweis: automatische Analyse aus TV-Highlights – Aussagen beziehen sich nur auf die gezeigten "
                "Szenen. Nur für den privaten Gebrauch.", 20, GREY)
     pages.append(cover.img)
+
+    if formation:
+        fp = _Page()
+        fp.text("Grundformationen (Schätzung)", 36, ACCENT, gap=8)
+        fp.text("Aus allen Momenten mit mindestens 9 erkannten Feldspielern eines Teams. Spielrichtung in den "
+                "Grafiken immer nach rechts. TV-Bilder zeigen selten alle Spieler – deshalb nur ein Anhaltspunkt.",
+                20, GREY, gap=16)
+        fp.image(formation[0])
+        for line in formation[1]:
+            fp.text(line, 24, gap=6)
+        pages.append(fp.img)
 
     for n, (img, a, t) in enumerate(scenes, start=1):
         pg = _Page()

@@ -40,6 +40,8 @@ def _load_keypoints(device: str | None) -> KeypointFn | None:
 
 MAX_SCENES = 8
 PARALLEL_CLAUDE = 3
+STRUCTURE_PHASES = ("Spielaufbau", "Organisierte Verteidigung")
+STRUCTURE_SLOTS = 3
 NO_CLAUDE = ("Claude Code ist nicht installiert – Schlüsselszenen werden übersprungen.\n"
              "Anleitung: README, Abschnitt „Claude Code einrichten“.")
 
@@ -58,6 +60,58 @@ def _scene_text(a: dict, t: float) -> str:
         if a.get(key):
             rows += [f"{label}:", a[key], ""]
     return "\n".join(rows)
+
+
+def _formation_overview(data: dict, formations: dict, out_path: Path) -> tuple[Path, list[str]] | None:
+    """Bild mit den geschätzten Grundformationen beider Teams (mit/gegen Ball) + Beschreibungszeilen."""
+    import numpy as np
+
+    from .colors import display_bgr
+    from .formation import formation_image
+    from .package import team_label
+    from .tactics import team_sides
+    from .text import draw_text
+
+    if not formations:
+        return None
+    by = {f["index"]: f for f in data["frames"]}
+    sides = team_sides(data["frames"])
+    tiles, lines = [], []
+    for team in (0, 1):
+        name = team_label(data, team).capitalize()
+        info = data.get("teams", {}).get(str(team), {})
+        color = display_bgr(info["lab"]) if "lab" in info else (255, 255, 255)
+        for phase, label in (("mit_ball", "mit Ball"), ("gegen_ball", "gegen den Ball")):
+            common = formations.get(team, {}).get(phase) or []
+            idx = formations.get(team, {}).get("beispiel", {}).get(phase)
+            if not common or idx is None:
+                lines.append(f"Team {name} {label}: zu wenige Momente mit genug Spielern im Bild.")
+                continue
+            total = sum(n for _, n in common)
+            if common[0][1] / total < 0.4:
+                lines.append(f"Team {name} {label}: kein eindeutiges Bild – wechselnd "
+                             f"{', '.join(f for f, _ in common)} ({total} Momente).")
+                continue
+            lines.append(f"Team {name} {label}: meist {common[0][0]} ({common[0][1]} von {total} Momenten)"
+                         + (f", sonst {', '.join(f for f, _ in common[1:])}" if len(common) > 1 else ""))
+            frame = by[idx]
+            img = formation_image(frame, team, sides(frame["time_s"], team) or "left", color)
+            head = np.full((44, img.shape[1], 3), 18, np.uint8)
+            head = draw_text(head, f"Team {name} – {label}: {common[0][0]}", (10, 8), 24, (255, 255, 255))
+            tiles.append(np.vstack([head, img]))
+    if not tiles:
+        return None
+    if len(tiles) == 1:
+        out_path.write_bytes(cv2.imencode(".jpg", tiles[0], [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes())
+        return out_path, lines
+    while len(tiles) % 2:
+        tiles.append(np.full_like(tiles[0], 18))
+    rows = [np.hstack([tiles[i], np.full((tiles[i].shape[0], 16, 3), 18, np.uint8), tiles[i + 1]])
+            for i in range(0, len(tiles), 2)]
+    grid = np.vstack([r for pair in zip(rows, [np.full((16, rows[0].shape[1], 3), 18, np.uint8)] * len(rows))
+                      for r in pair][:-1])
+    out_path.write_bytes(cv2.imencode(".jpg", grid, [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes())
+    return out_path, lines
 
 
 def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[Path]:
@@ -92,9 +146,21 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
             [{"von_s": s.start_frame / fps, "bis_s": s.end_frame / fps, "paket": str(p.name), "analyse": a}
              for s, p, a in results], ensure_ascii=False, indent=1), encoding="utf-8")
 
+    from .formation import estimate
+    from .package import team_label
+
+    try:
+        formations = estimate(data)
+    except Exception as e:  # Schätzung ist Zugabe
+        log(f"Formationsschätzung fehlgeschlagen: {e!r}")
+        formations = {}
+    hint = {"formation_schaetzung": {
+        team_label(data, t): {ph: [f"{f} ({n} Momente)" for f, n in v.get(ph, [])] for ph in ("mit_ball", "gegen_ball")}
+        for t, v in formations.items()}} if formations else None
+
     pkgs = []
     for i, seq in enumerate(seqs, start=1):
-        pkgs.append((seq, build_package(video, data, seq, result_dir / "daten" / "pakete" / f"{i:02d}")))
+        pkgs.append((seq, build_package(video, data, seq, result_dir / "daten" / "pakete" / f"{i:02d}", hint)))
 
     # Bis zu 3 Analysen gleichzeitig – spart viel Wartezeit
     from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -137,8 +203,11 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
     save()
     save()
 
-    chosen = sorted([r for r in results if r[2].get("relevant")],
-                    key=lambda r: (-r[2].get("wichtigkeit", 1), r[0].start_frame))[:MAX_SCENES]
+    relevant = sorted([r for r in results if r[2].get("relevant")],
+                      key=lambda r: (-r[2].get("wichtigkeit", 1), r[0].start_frame))
+    # Bis zu 3 Plätze für Aufbau-/Verteidigungsszenen reservieren – nicht nur Torszenen zeigen
+    structure = [r for r in relevant if r[2].get("phase") in STRUCTURE_PHASES][:STRUCTURE_SLOTS]
+    chosen = structure + [r for r in relevant if r not in structure][:MAX_SCENES - len(structure)]
     chosen.sort(key=lambda r: r[0].start_frame)
     lines, paths, rendered = [], [], []
     for n, (seq, pkg, a) in enumerate(chosen, start=1):
@@ -168,7 +237,8 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
     from .report import make_pdf
 
     try:
-        make_pdf(rendered, out_dir / "00_analyse.pdf", video.stem, notes)
+        form_img = _formation_overview(data, formations, out_dir / "00_grundformationen.jpg")
+        make_pdf(rendered, out_dir / "00_analyse.pdf", video.stem, notes, formation=form_img)
     except Exception as e:  # Bericht ist Zugabe – Szenen bleiben auch ohne PDF
         log(f"PDF-Bericht fehlgeschlagen: {e!r}")
     if paths:

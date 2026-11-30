@@ -53,3 +53,6 @@ def test_build_package(tmp_path, make_video):
     assert d["teams"] == ["rot", "weiß"] and len(d["bilder"]) == 3
     assert {s["nr"] for s in d["bilder"][0]["spieler"]} == {1, 2, 3}
     assert any(s["rolle"] == "Torwart" for s in d["bilder"][0]["spieler"])
+    assert "ballverlauf_laut_daten" in d and "paesse_und_ballverluste_laut_daten" in d
+    first = {s["nr"]: s for s in d["bilder"][0]["spieler"]}
+    assert first[1]["naechster_gegner"]["nr"] in (2, 3)
