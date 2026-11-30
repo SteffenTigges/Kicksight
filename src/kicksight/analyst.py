@@ -142,7 +142,8 @@ class AnalysisFailed(Exception):
     """Diese eine Analyse hat nicht geklappt (Grund in der Meldung)."""
 
 
-QUOTA_PHRASES = ("usage limit", "rate limit", "limit reached", "/login", "not logged in", "please log in",
+QUOTA_PHRASES = ("usage limit", "rate limit", "limit reached", "hit your", "-hour limit", "weekly limit",
+                 "/login", "not logged in", "please log in",
                  "invalid api key", "authentication", "credit balance", "quota")
 
 

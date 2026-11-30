@@ -14,7 +14,7 @@ from .tactics import possession, team_sides
 from .text import draw_text, text_size
 from .video import read_range
 
-IMG_WIDTH = 1280
+IMG_WIDTH = 1100  # reicht für Claude, spart Kontingent
 
 
 def frames_by_index(data: dict) -> dict[int, dict]:

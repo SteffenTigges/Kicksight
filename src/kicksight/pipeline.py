@@ -143,11 +143,22 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
     by = {f["index"]: f for f in data["frames"]}
     seqs = pick_for_analysis(find_sequences(data))
     results, notes, fails = [], [], []
+    analysen_path = result_dir / "daten" / "analysen.json"
+    previous = {}
+    if analysen_path.is_file():  # bereits analysierte Szenen nicht noch einmal an Claude schicken
+        try:
+            previous = {e["key"]: e["analyse"] for e in json.loads(analysen_path.read_text(encoding="utf-8"))
+                        if "key" in e}
+        except (OSError, json.JSONDecodeError, TypeError):
+            previous = {}
+
+    def key(seq) -> str:
+        return f"{seq.start_frame}-{seq.end_frame}"
 
     def save():
-        (result_dir / "daten" / "analysen.json").write_text(json.dumps(
-            [{"von_s": s.start_frame / fps, "bis_s": s.end_frame / fps, "paket": str(p.name), "analyse": a}
-             for s, p, a in results], ensure_ascii=False, indent=1), encoding="utf-8")
+        analysen_path.write_text(json.dumps(
+            [{"key": key(s), "von_s": s.start_frame / fps, "bis_s": s.end_frame / fps, "paket": str(p.name),
+              "analyse": a} for s, p, a in results], ensure_ascii=False, indent=1), encoding="utf-8")
 
     from .formation import estimate
     from .package import team_label
@@ -173,7 +184,13 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
 
     stop = False
     done = 0
-    def job(i: int, pkg: Path) -> dict:
+    reused = sum(1 for seq, _ in pkgs if key(seq) in previous)
+    if reused:
+        print(f"{reused} Szenen sind schon von Claude analysiert – werden übernommen.", file=sys.stderr)
+
+    def job(i: int, pkg: Path, seq) -> dict:
+        if key(seq) in previous:
+            return previous[key(seq)]
         if i <= PARALLEL_CLAUDE:
             time.sleep((i - 1) * 4)  # Starts staffeln: Claude Code schreibt beim Start seine Einstellungen
         try:
@@ -184,7 +201,7 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
             raise
 
     with ThreadPoolExecutor(max_workers=PARALLEL_CLAUDE) as pool:
-        futures = {pool.submit(job, i, pkg): (i, seq, pkg) for i, (seq, pkg) in enumerate(pkgs, start=1)}
+        futures = {pool.submit(job, i, pkg, seq): (i, seq, pkg) for i, (seq, pkg) in enumerate(pkgs, start=1)}
         for fut in as_completed(futures):
             i, seq, pkg = futures[fut]
             done += 1
@@ -197,7 +214,8 @@ def render_scenes(video: Path, data: dict, result_dir: Path, log=print) -> list[
                 msg = f"Claude nicht verfügbar (Kontingent aufgebraucht oder nicht angemeldet): {e}"
                 print(msg, file=sys.stderr)
                 log(msg)
-                notes.append("Hinweis: Nicht alle Szenen konnten analysiert werden (Claude-Kontingent/Anmeldung).")
+                notes.append("Hinweis: Nicht alle Szenen konnten analysiert werden (Claude-Limit erreicht oder nicht "
+                             "angemeldet). Später einfach dasselbe Video noch einmal starten – es geht dann dort weiter.")
                 stop = True
                 pool.shutdown(wait=False, cancel_futures=True)
                 continue
@@ -298,6 +316,56 @@ def _assign_goalkeepers(field_players, voter: TrackTeamVoter) -> None:
             d.team = voter.current(d.track_id) if d.track_id is not None else None
 
 
+def _scenes_and_publish(video: Path, data: dict, result_dir: Path, dbg, publish_cloud: bool) -> None:
+    print("Suche Schlüsselszenen …", file=sys.stderr)
+    try:
+        clips = render_scenes(video, data, result_dir, log=(dbg.log if dbg else print))
+        print(f"{len(clips)} Schlüsselszenen gefunden → {result_dir / 'szenen'}")
+    except Exception as e:  # Analyse-Daten und debug.zip trotzdem behalten
+        print(f"Hinweis: Schlüsselszenen konnten nicht erstellt werden ({e!r}).", file=sys.stderr)
+        if dbg:
+            dbg.log(f"Fehler bei Schlüsselszenen: {e!r}")
+
+    if publish_cloud:
+        from .sync import publish
+
+        try:
+            dest = publish(result_dir)
+            msg = (f"Szenen liegen auch in OneDrive: {dest}  (auf dem Handy: OneDrive-App → Kicksight)" if dest
+                   else "OneDrive nicht gefunden – Szenen nur im output-Ordner.")
+            print(msg)
+            if dbg:
+                dbg.log(msg)
+        except OSError as e:  # OneDrive sperrt Datei, offline, Platte voll …
+            print(f"Hinweis: Kopieren nach OneDrive hat nicht geklappt ({e}). Szenen liegen im output-Ordner.",
+                  file=sys.stderr)
+
+
+TRACKS_FORMAT = 2  # erhöhen, wenn sich tracks.json so ändert, dass alte Daten nicht mehr passen
+
+
+def _load_existing(result_dir: Path, max_seconds, step: int) -> dict | None:
+    """Videoanalyse eines früheren Laufs wiederverwenden (z. B. nach erreichtem Claude-Limit)."""
+    path = result_dir / "daten" / "tracks.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if data.get("analysis_step") != step:
+        return None
+    if "format" not in data:  # Lauf einer älteren Version: nur übernehmen, wenn er das ganze Video abdeckt
+        frames = data.get("frames") or []
+        total = data.get("video", {}).get("frame_count", 0)
+        if max_seconds is not None or not frames or frames[-1]["index"] < 0.95 * total - step:
+            return None
+        return data
+    if data.get("format") != TRACKS_FORMAT or data.get("max_seconds") != max_seconds:
+        return None
+    return data
+
+
 def run_analysis(
     source: str,
     out_dir: Path = Path("output"),
@@ -312,6 +380,7 @@ def run_analysis(
     analysis_fps: float = 12.5,
     publish_cloud: bool = True,
     debug_video: bool = False,
+    force: bool = False,
 ) -> Path:
     video = fetch_video(source, Path(cache_dir))
     info = probe(video)
@@ -319,6 +388,22 @@ def run_analysis(
     if max_seconds:
         total = min(total, int(round(max_seconds * info.fps)))
     step = max(1, round(info.fps / analysis_fps))
+
+    existing = None if force else _load_existing(Path(out_dir) / video.stem, max_seconds, step)
+    if existing is not None:
+        result_dir = Path(out_dir) / video.stem
+        print("Videoanalyse vom letzten Mal gefunden – überspringe sie und mache nur die Szenen (spart viel Zeit).")
+        print("(Komplett neu analysieren: --neu)")
+        t_start = time.time()
+        dbg = DebugOutput(result_dir, info.fps, (info.width, info.height), video=False) if debug else None
+        _scenes_and_publish(video, existing, result_dir, dbg, publish_cloud)
+        msg = f"Dauer: nur Szenen/Claude {(time.time() - t_start) / 60:.1f} min."
+        print(msg)
+        if dbg:
+            dbg.log(msg)
+            dbg.close()
+            print(f"Zum Zurückschicken: {result_dir / 'debug.zip'}")
+        return result_dir
 
     if detector is None:
         print("Lade KI-Modelle …", file=sys.stderr)
@@ -449,33 +534,15 @@ def run_analysis(
             light = 0 if team_info["0"]["lab"][0] >= team_info["1"]["lab"][0] else 1
             team_info[str(light)]["name"] += " (hell)"
             team_info[str(1 - light)]["name"] += " (dunkel)"
-    data = {"source": source, "video": asdict(info), "analysis_step": step, "teams": team_info,
-            "frames": [f.to_dict() for f in frames]}
+    data = {"format": TRACKS_FORMAT, "source": source, "max_seconds": max_seconds, "video": asdict(info),
+            "analysis_step": step, "teams": team_info, "frames": [f.to_dict() for f in frames]}
+    stale = result_dir / "daten" / "analysen.json"  # neue Videodaten → alte Claude-Analysen passen nicht mehr
+    if stale.exists():
+        stale.unlink()
     (result_dir / "daten" / "tracks.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
     t_video = time.time() - t_start
-    print("Suche Schlüsselszenen …", file=sys.stderr)
-    try:
-        clips = render_scenes(video, data, result_dir, log=(dbg.log if dbg else print))
-        print(f"{len(clips)} Schlüsselszenen gefunden → {result_dir / 'szenen'}")
-    except Exception as e:  # Analyse-Daten und debug.zip trotzdem behalten
-        print(f"Hinweis: Schlüsselszenen konnten nicht erstellt werden ({e!r}).", file=sys.stderr)
-        if dbg:
-            dbg.log(f"Fehler bei Schlüsselszenen: {e!r}")
-
-    if publish_cloud:
-        from .sync import publish
-
-        try:
-            dest = publish(result_dir)
-            msg = (f"Szenen liegen auch in OneDrive: {dest}  (auf dem Handy: OneDrive-App → Kicksight)" if dest
-                   else "OneDrive nicht gefunden – Szenen nur im output-Ordner.")
-            print(msg)
-            if dbg:
-                dbg.log(msg)
-        except OSError as e:  # OneDrive sperrt Datei, offline, Platte voll …
-            print(f"Hinweis: Kopieren nach OneDrive hat nicht geklappt ({e}). Szenen liegen im output-Ordner.",
-                  file=sys.stderr)
+    _scenes_and_publish(video, data, result_dir, dbg, publish_cloud)
 
     t_total = time.time() - t_start
     timing = (f"Dauer: Videoanalyse {t_video / 60:.1f} min, Szenen/Claude {(t_total - t_video) / 60:.1f} min, "

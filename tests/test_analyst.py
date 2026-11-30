@@ -84,3 +84,10 @@ def test_schema_reasoning_first():
     req = analyst.SCHEMA["required"]
     assert req[:3] == ["bilder", "ballbesitzwechsel", "selbstcheck"]
     assert analyst.SCHEMA["properties"]["freeze_bild"]["maximum"] == 8
+
+
+def test_five_hour_limit_is_quota(monkeypatch, tmp_path):
+    msg = "You've hit your 5-hour limit · resets 9:50pm (Europe/Berlin)"
+    monkeypatch.setattr(analyst, "_run", fake_run(json.dumps({"is_error": True, "result": msg})))
+    with pytest.raises(analyst.QuotaError):
+        analyst.analyse(tmp_path, "claude")

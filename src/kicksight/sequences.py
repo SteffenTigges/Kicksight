@@ -76,7 +76,7 @@ def find_sequences(data: dict, min_s: float = 3.0, n_keyframes: int = 8) -> list
     return out
 
 
-def pick_for_analysis(seqs: list[Sequence], limit: int = 12, buildup_slots: int = 4) -> list[Sequence]:
+def pick_for_analysis(seqs: list[Sequence], limit: int = 10, buildup_slots: int = 4) -> list[Sequence]:
     """Gefährlichste Szenen + gezielt Aufbauszenen (Spielaufbau ist für die Analyse genauso wichtig)."""
     build = sorted([s for s in seqs if s.buildup >= 0.4], key=lambda s: (-s.buildup, -(s.end_frame - s.start_frame)))
     chosen = build[:buildup_slots]

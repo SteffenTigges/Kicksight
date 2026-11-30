@@ -332,3 +332,44 @@ def test_repeated_failure_aborts_with_note(tmp_path, make_video, monkeypatch):
                publish_cloud=False)
     assert 3 <= len(calls) <= 5  # parallel: bereits laufende Analysen dürfen noch fertig werden
     assert "dreimal denselben Fehler" in (out / "szenen" / "texte" / "uebersicht.txt").read_text(encoding="utf-8")
+
+
+def test_resume_skips_video_and_reuses_claude(tmp_path, make_video, monkeypatch):
+    import kicksight.analyst as an
+
+    calls = []
+
+    def fake(pkg, claude, timeout=300):
+        calls.append(pkg)
+        return ANALYSE
+
+    monkeypatch.setattr(an, "find_claude", lambda: "claude")
+    monkeypatch.setattr(an, "analyse", fake)
+    v = make_video(tmp_path / "spiel.mp4", [match_frame()] * (6 * 25), fps=25)
+    det = MatchDetector()
+    _run(tmp_path, v, det, keypoint_fn=kp_big, team_classifier=TeamClassifier(warmup_samples=20), publish_cloud=False)
+    first_calls, first_det = len(calls), det.calls
+    assert first_calls >= 1
+    det2 = MatchDetector()
+    out = _run(tmp_path, v, det2, keypoint_fn=kp_big, publish_cloud=False)
+    assert det2.calls == 0  # Videoanalyse übersprungen
+    assert len(calls) == first_calls  # nichts erneut an Claude geschickt
+    assert list((out / "szenen").glob("01_*.mp4"))
+    det3 = MatchDetector()
+    _run(tmp_path, v, det3, keypoint_fn=kp_big, team_classifier=TeamClassifier(warmup_samples=20),
+         publish_cloud=False, force=True)
+    assert det3.calls > 0 and len(calls) > first_calls  # --neu: alles frisch
+
+
+def test_legacy_full_run_is_reused(tmp_path):
+    from kicksight.pipeline import _load_existing
+
+    rd = tmp_path / "spiel"
+    (rd / "daten").mkdir(parents=True)
+    full = {"analysis_step": 4, "video": {"frame_count": 400}, "frames": [{"index": i} for i in range(0, 400, 4)]}
+    (rd / "daten" / "tracks.json").write_text(json.dumps(full))
+    assert _load_existing(rd, None, 4) is not None
+    assert _load_existing(rd, 120.0, 4) is None  # Kurztest → nicht übernehmen
+    short = dict(full, frames=full["frames"][:20])
+    (rd / "daten" / "tracks.json").write_text(json.dumps(short))
+    assert _load_existing(rd, None, 4) is None
